@@ -452,7 +452,8 @@ func containerEmpty(w World, p BlockPos, dim int32) bool {
 	return true
 }
 
-// reachToDig: standing at feet, the bot can mine t (close enough, not where it stands, and not its own floor over a drop)
+// reachToDig: standing at feet, the bot can mine t (close enough, in sight, not where it stands, and not its own
+// floor over a drop)
 func reachToDig(w World, feet, t BlockPos, dim int32) bool {
 	if t == feet || t == feet.add(0, 1, 0) {
 		return false
@@ -460,7 +461,39 @@ func reachToDig(w World, feet, t BlockPos, dim int32) bool {
 	if t == feet.add(0, -1, 0) {
 		return solidGround(blockAt(w, t.add(0, -1, 0), dim))
 	}
-	return canReachToPlace(feet, t)
+	return canReachToPlace(feet, t) && seesBlock(w, feet, t, dim)
+}
+
+// seesBlock: from its eyes at feet, a face of t is in sight (open, turned towards it, nothing solid in between),
+// as a player has to aim at a block to mine it: not through the bridge it stands on, say
+func seesBlock(w World, feet, t BlockPos, dim int32) bool {
+	ex, ey, ez := float64(feet.X)+0.5, float64(feet.Y)+playerEyeHeight, float64(feet.Z)+0.5
+	for _, d := range sixSides {
+		if n := blockAt(w, t.add(d[0], d[1], d[2]), dim); !passableBlock(n) && !n.IsFluid() {
+			continue // covered
+		}
+		// the middle of that face, a little outside the block
+		fx := float64(t.X) + 0.5 + 0.51*float64(d[0])
+		fy := float64(t.Y) + 0.5 + 0.51*float64(d[1])
+		fz := float64(t.Z) + 0.5 + 0.51*float64(d[2])
+		if (ex-fx)*float64(d[0])+(ey-fy)*float64(d[1])+(ez-fz)*float64(d[2]) <= 0 {
+			continue // turned away
+		}
+		dx, dy, dz := fx-ex, fy-ey, fz-ez
+		steps := int(math.Sqrt(dx*dx+dy*dy+dz*dz)/0.1) + 1
+		clear := true
+		for i := 1; i < steps && clear; i++ {
+			k := float64(i) / float64(steps)
+			c := BlockPos{int32(math.Floor(ex + dx*k)), int32(math.Floor(ey + dy*k)), int32(math.Floor(ez + dz*k))}
+			if bl := blockAt(w, c, dim); c != t && !passableBlock(bl) && !bl.IsFluid() {
+				clear = false
+			}
+		}
+		if clear {
+			return true
+		}
+	}
+	return false
 }
 
 // removeAt works on removing the block at t; true once it's gone

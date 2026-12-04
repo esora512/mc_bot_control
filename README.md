@@ -9,7 +9,10 @@ For now it's an addon for [retromc](https://github.com/esora512/retromc) (`retro
 
 ## Building with retromc
 
-Check out both repositories next to each other and run `./build.sh` here:
+retromc's `go.mod` requires this addon, so in retromc `go build -tags bots` builds the server with the version of the
+bots that retromc pins (move it on with `go get github.com/esora512/mc_bot_control@main` there).
+
+To build with your local changes here, check out both repositories next to each other and run `./build.sh` here:
 
 ```
 parent/
@@ -49,7 +52,7 @@ Fights are vanilla Beta: mobs attack in real time, and hits land whenever you sw
 
 The bot fights in real time too. **Attack** on a mob (click it on the map or in 3D), the **Fight** button (the closest monster within 16 blocks) or `/bot attack [id]` sends it after that mob: it walks up and keeps swinging what it holds, twice a second, and each swing also hits every other monster within reach, so a crowd goes down together. When the target's dead it takes on the next monster within 8 blocks, and when none are left it goes back to what it was doing (mining, building). **Stop fighting** (or `/bot flee`) calls it off. With **auto-defend** on (the default; the button next to Auto tools, or `/bot defend on|off`), whatever it's doing, it hits back at monsters that come within reach, and if something hurts it from further off (an arrow) it goes after it. **Players:** with auto-defend on, a player who hits it (or shoots it) gets the same treatment: it goes after them, sword or bow, until they're dead, gone (logged off, another world, creative) or more than 72 blocks away, or until you give it another order; then it goes back to what it was doing. Its owner's hits never count, so you can punch your own bot. It fights with whatever it holds, so give it a sword (and turn Auto tools off, or it switches back to a pickaxe to mine) before you leave it alone for long; with a pickaxe or bare hands a few zombies can kill it. It eats when it's hurt, as before.
 
-**Bows:** holding a bow, with arrows in its bag, it shoots instead: from up to 16 blocks, whenever it can see the mob, and it never misses (4 damage an arrow, an arrow each half second; it stays where it is, or walks to about 12 blocks from a mob out of range or out of sight). The arrows fly in game but only for show, and they're used up. With auto-defend on it also shoots monsters coming for it from that far. Out of arrows, the bow is just a stick: it walks up and hits with it (1 damage), until you give it arrows, a sword, or call it off.
+**Bows:** holding a bow, with arrows in its bag, it shoots instead: from up to 16 blocks, whenever it can see the mob, aiming where the mob will be (an arrow each half second; it stays where it is, or walks to about 12 blocks from a mob out of range or out of sight). They're real arrows, as a player's bow shoots, fully drawn and without spread: 4 damage and a knockback on a hit, and something stepping in the way gets hit instead. They're used up (they can be picked up where they land). With auto-defend on it also shoots monsters coming for it from that far. Out of arrows, the bow is just a stick: it walks up and hits with it (1 damage), until you give it arrows, a sword, or call it off.
 
 While it fights, or monsters close by are after it, the fight panel lists them with their health bars (its target first, outlined in gold; click one to go after it instead), and the 3D view shows a health bar over each of them.
 

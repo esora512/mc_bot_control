@@ -26,13 +26,15 @@ const (
 	botFightGive  = 72.0 // a target further than this got away (an order reaches 64)
 	botBowRange   = 16.0 // with a bow and arrows it shoots from up to this far (and it never misses)
 	botBowStand   = 12.0 // walking up to shoot, it stops this close
-	botArrowDmg   = 4    // a Beta arrow's damage
+	botArrowSpeed = 3.0  // a fully drawn bow's arrow, blocks a tick
+	botArrowDrop  = 0.03 // what an arrow falls each tick (retromc's entities.arrowGravity)
 )
 
-// botShot: an arrow it shot, hitting foe id at tick
+// botShot: an arrow it shot at foe id (to count the kill if that arrow lands it)
 type botShot struct {
-	mob int32
-	at  int64
+	mob   int32
+	name  string
+	arrow *entities.Arrow
 }
 
 // foe: what it fights: a mob, or a player who hit it (with auto-defend on; never its owner)
@@ -402,9 +404,18 @@ func (b *Bot) shoot(w *level.World, f foe) {
 	b.lookAt(mx, my+0.9, mz)
 	b.anim = "fight"
 	b.takeFromBag(constants.Arrow.Value, 1)
-	a := entities.NewShot(w.NextEntityId(), pl, pl.X, pl.Y+packethandler.PlayerEyeHeight-0.1, pl.Z, mx, my+0.9, mz, pl.Dimension)
+	// a real arrow, as a player's bow shoots, but full strength and without spread, aimed where the foe will be
+	// when it gets there (its drift on the way, and the drop over the flight)
+	a := entities.NewArrow(w.NextEntityId(), pl, pl.X, pl.Y+packethandler.PlayerEyeHeight, pl.Z, pl.Yaw, pl.Pitch, pl.Dimension)
+	if f.m != nil {
+		t := distFoe(pl, f) / botArrowSpeed
+		mx, mz = mx+f.m.Vx*t, mz+f.m.Vz*t
+	}
+	dx, dy, dz := mx-a.X, my+0.9-a.Y, mz-a.Z
+	t := math.Sqrt(dx*dx+dy*dy+dz*dz) / botArrowSpeed
+	a.SetHeading(dx, dy+botArrowDrop*t*t/2, dz, botArrowSpeed, 0)
 	w.AddEntity(a)
-	b.shots = append(b.shots, botShot{mob: f.id(), at: Bots.tick + int64(a.Life) - 1})
+	b.shots = append(b.shots, botShot{mob: f.id(), name: f.called(), arrow: a})
 	if b.Task.Kind == "fight" {
 		b.status = fmt.Sprintf("Shooting at %s (%d arrows)", f.called(), b.bagCount(constants.Arrow.Value))
 	}
@@ -413,16 +424,20 @@ func (b *Bot) shoot(w *level.World, f foe) {
 	}
 }
 
-// landShots: the arrows that got there hit
+// landShots: its arrows that hit: the server's arrow did the damage; a kill counts as the bot's
 func (b *Bot) landShots(w *level.World) {
 	keep := b.shots[:0]
 	for _, s := range b.shots {
-		if Bots.tick < s.at {
+		if s.arrow.HitId == 0 && !s.arrow.Dead && !s.arrow.InGround { // still flying
 			keep = append(keep, s)
 			continue
 		}
-		if f := foeOf(w, s.mob); !f.none() && f.alive(b.pl.Dimension) {
-			b.hitFoe(w, f, botArrowDmg)
+		if s.arrow.HitId != s.mob {
+			continue
+		}
+		if f := foeOf(w, s.mob); f.none() || !f.alive(b.pl.Dimension) {
+			b.Stats.Kills++
+			b.event("Beat %s", s.name)
 		}
 	}
 	b.shots = keep

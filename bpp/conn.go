@@ -32,6 +32,7 @@ type conn struct {
 	shots   []*arrow
 	hitBy   int32 // who hurt it last, and when (World.tick)
 	hitAt   int64
+	pushed  []int64 // when the server moved it lately
 }
 
 const (
@@ -150,6 +151,7 @@ func (w *World) Refresh(b *bot.Body) {
 		}
 		if c.state == live {
 			c.move(x, y, z, b.Yaw, b.Pitch) // (accepts it, if it was a teleport)
+			w.pushedBack(b, c)
 		}
 		b.X, b.Y, b.Z, c.x, c.y, c.z = x, y, z, x, y, z
 	}
@@ -168,6 +170,24 @@ func (w *World) Refresh(b *bot.Body) {
 		b.Dimension = int32(C.bpDimension(wd))
 	}
 	b.LastAttacker, b.LastAttacked = c.hitBy, c.hitAt
+}
+
+// pushedBack: the server keeps moving it back (where it goes, the server finds a block): said once in a while,
+// with what's around, so it can be fixed
+func (w *World) pushedBack(b *bot.Body, c *conn) {
+	c.pushed = append(c.pushed, w.tick)
+	for len(c.pushed) > 0 && w.tick-c.pushed[0] > 40 {
+		c.pushed = c.pushed[1:]
+	}
+	if len(c.pushed) != 10 {
+		return
+	}
+	x, y, z := int32(math.Floor(b.X)), int32(math.Floor(b.Y)), int32(math.Floor(b.Z))
+	s := fmt.Sprintf("bots: the server keeps moving %s back, to %.2f %.2f %.2f (blocks from its head down:", b.Username, b.X, b.Y, b.Z)
+	for dy := int32(2); dy >= -1; dy-- {
+		s += fmt.Sprintf(" %d", w.GetBlock(x, byte(y+dy), z, b.Dimension).TypeId)
+	}
+	fmt.Println(s + ")")
 }
 
 func (w *World) Sync(b *bot.Body) {
@@ -251,7 +271,7 @@ func (w *World) Place(b *bot.Body, x, y, z int32, face byte) { w.use(b, x, y, z,
 func (w *World) UseDoor(b *bot.Body, x, y, z int32)          { w.use(b, x, y, z, 1) }
 func (w *World) UseBed(b *bot.Body, x, y, z int32) (bot.BlockPos, bool) {
 	w.use(b, x, y, z, 1)
-	return bot.BlockPos{X: x, Y: y, Z: z}, true
+	return bot.BlockPos{X: x, Y: y, Z: z}, w.Present(b) && bool(C.bpIsSleeping(cOf(b).p))
 }
 func (w *World) LeaveBed(b *bot.Body) {
 	w.act(b, "leave bed", func(p *C.bp_player) { C.bpLeaveBed(p) })

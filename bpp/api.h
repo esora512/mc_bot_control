@@ -28,6 +28,7 @@ static inline bool bpSwing(bp_player* p) { return botsApi->player.swing(p); }
 static inline bool bpSetHeldSlot(bp_player* p, int i) { return botsApi->player.setHeldSlot(p, i); }
 static inline bool bpRespawn(bp_player* p) { return botsApi->player.respawn(p); }
 static inline bool bpLeaveBed(bp_player* p) { return botsApi->player.leaveBed(p); }
+static inline bool bpIsSleeping(bp_player* p) { return botsApi->player.isSleeping(p); }
 
 static inline bp_vec3 bpPosition(bp_entity* e) { return botsApi->entity.getPosition(e); }
 static inline void bpSetPosition(bp_entity* e, bp_vec3 v) { botsApi->entity.setPosition(e, v); }

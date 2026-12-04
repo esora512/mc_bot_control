@@ -18,7 +18,7 @@ import (
 )
 
 // World: bot.World on Betrock++'s addon API. Everything is called on the server's thread (from its events).
-// A bot is a player whose client is this addon (see conn.go): what it does goes to the server as packets, so the
+// A bot is a player without a client (see conn.go): what it does goes through the API's player actions, so the
 // server's own rules apply; what the API can set directly (inventory, health, containers) is set directly.
 type World struct {
 	tick      int64

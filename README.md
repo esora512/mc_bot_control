@@ -31,7 +31,7 @@ http://localhost:8080/bot/.
 
 ## Building for Betrock++
 
-`bpp/` is the bots as a Betrock++ addon. It needs addon API 7, which is on the `bot-api` branch of
+`bpp/` is the bots as a Betrock++ addon. It needs addon API 7, which is on the `bot-player` branch of
 https://github.com/esora512/betrockplusplus (not upstream yet). With that checkout next to this one:
 
 ```
@@ -40,7 +40,7 @@ https://github.com/esora512/betrockplusplus (not upstream yet). With that checko
 
 Copy `bots.so` into the server's `addons/` folder. Settings come from the environment: `BOT_WEB_ADDR` (default
 `localhost:8080`), `BOT_DATA` (where bots are saved, default `bots`), `BOT_SPAWN` (`x,y,z`, the world spawn the bots
-go back to). A bot is a real player named `~Owner` on the server. Sign in on the page with the code from `/bot link`;
+go back to). A bot is a player named `~Owner` without a client: it acts through the API, the way a client's packets would. Sign in on the page with the code from `/bot link`;
 there are no passwords, claims or bans on Betrock++. Spawn protection stops bots from digging near spawn, as it does players.
 
 ## Layout
@@ -50,8 +50,8 @@ there are no passwords, claims or bans on Betrock++. Spawn protection stops bots
 - `bot/web/bot/`: the page (plain HTML and JavaScript, WebGL for 3D), embedded in the binary
 - `retromc/`: the retromc adapter: `World` on retromc's packages, where a bot's actions go through the same code as a
   connected player's (retromc's `packethandler/actions.go`), and the hookup to retromc's `addon` package
-- `bpp/`: the Betrock++ adapter (cgo, built as a shared library): a bot logs in as a player over a socketpair and
-  plays by sending client packets
+- `bpp/`: the Betrock++ adapter (cgo, built as a shared library): a bot is a player without a client (the API's
+  `addPlayer`) and acts through the API's player actions
 - `retromc/zz_*_test.go`: scenario tests on a real world, skipped unless `HARNESS=1` (e.g.
   `HARNESS=1 go test -run TestFightRealtime -v ./retromc`); `TestBotHarness` with `HARNESS_WEB=127.0.0.1:8181`
   runs a bot with the page for trying things in a browser

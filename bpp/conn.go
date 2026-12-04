@@ -6,30 +6,23 @@ package main
 import "C"
 
 import (
-	"bytes"
-	"encoding/binary"
 	"fmt"
 	"math"
 	"os"
-	"sync"
-	"sync/atomic"
-	"syscall"
-	"unicode/utf16"
+	"unsafe"
 
 	"github.com/esora512/mc_bot_control/bot"
 	"github.com/leNicDev/retromc/inventory"
 )
 
-// conn: a bot's player. Its client is the other end of a socket the server reads like any client's; the addon
-// writes Beta 1.7.3 packets to it, and reads the state through the API (from what the server sends, only where
-// it puts the bot: see proto.go).
+// conn: a bot's player, one without a client (the API's addPlayer). It acts through the API's player actions,
+// which go through the same code as a client's packets.
 type conn struct {
 	name    string
-	f       *os.File
 	p       *C.bp_player
 	state   int
-	ticks   int // since the last packet
-	gone    atomic.Bool
+	ticks   int // since it last moved
+	gone    bool
 	x, y, z float64 // what the server has, as of the last Refresh or Sync
 	yaw     float32
 	pitch   float32
@@ -39,13 +32,11 @@ type conn struct {
 	shots   []*arrow
 	hitBy   int32 // who hurt it last, and when (World.tick)
 	hitAt   int64
-	mu      sync.Mutex
-	tp      *[3]float64 // where the server put it, to answer
 }
 
 const (
 	human      = iota - 1 // a real player's body (who gave a /bot command)
-	connecting            // logging in, until the server sends its position (its spawn chunks are there)
+	connecting            // logging in, until it's in the game (its spawn chunks are loaded)
 	live
 )
 
@@ -53,74 +44,53 @@ var debug = os.Getenv("BOT_DEBUG") != ""
 
 func cOf(b *bot.Body) *conn { return b.Handle.(*conn) }
 
-func pkt(id byte, fields ...any) []byte {
-	var buf bytes.Buffer
-	buf.WriteByte(id)
-	for _, f := range fields {
-		if s, ok := f.(string); ok {
-			u := utf16.Encode([]rune(s))
-			binary.Write(&buf, binary.BigEndian, int16(len(u)))
-			binary.Write(&buf, binary.BigEndian, u)
-			continue
-		}
-		binary.Write(&buf, binary.BigEndian, f)
-	}
-	return buf.Bytes()
-}
-
-func (c *conn) send(b []byte) {
-	if c.f != nil && !c.gone.Load() {
-		c.f.Write(b)
-		c.ticks = 0
-		C.bpProcessLocalInput(c.p) // (once it's playing) so what it does happens now, as the bot expects
-	}
-}
-
 func (c *conn) entity() *C.bp_entity { return C.bpPlayerEntity(c.p) }
 
-func (c *conn) sendMove(x, y, z float64, yaw, pitch float32) {
-	c.send(pkt(0x0D, x, y, y+1.62, z, yaw, pitch, true))
+// move: also how it accepts a teleport (the server's position wins while one is pending)
+func (c *conn) move(x, y, z float64, yaw, pitch float32) bool {
+	c.ticks = 0
+	return bool(C.bpMove(c.p, C.double(x), C.double(y), C.double(z), C.float(yaw), C.float(pitch)))
 }
 
 // ---------------------------------------------------------------- the body
 
 func (w *World) Spawn(b *bot.Body) error {
-	fds, err := syscall.Socketpair(syscall.AF_UNIX, syscall.SOCK_STREAM|syscall.SOCK_CLOEXEC, 0)
-	if err != nil {
-		return err
-	}
-	syscall.SetNonblock(fds[0], true)
-	c := &conn{name: b.Username, f: os.NewFile(uintptr(fds[1]), b.Username), hp: b.HP, slot: -1}
+	c := &conn{name: b.Username, hp: b.HP, slot: -1}
 	for i := range c.inv {
 		c.inv[i] = inventory.Item{TypeId: -2} // (nothing the server has: Sync sends every slot)
 	}
-	c.p = C.bpConnectLocal(C.int(fds[0]))
+	n := C.CString(b.Username)
+	c.p = C.bpAddPlayer(n)
+	C.free(unsafe.Pointer(n))
 	if c.p == nil {
-		c.f.Close()
-		syscall.Close(fds[0])
-		return fmt.Errorf("the server didn't take the connection")
+		return fmt.Errorf("the server didn't add the player")
 	}
-	go func() {
-		c.read(c.f)
-		c.gone.Store(true)
-	}()
 	b.Handle = c
-	c.send(pkt(0x02, b.Username))
-	c.send(pkt(0x01, int32(14), b.Username, int64(0), int8(0)))
 	return nil
 }
 
 func (w *World) Despawn(b *bot.Body) {
 	c := cOf(b)
 	delete(w.conns, b.EntityId)
-	c.send(pkt(0xFF, "Quitting"))
-	c.gone.Store(true)
-	c.f.Close()
+	switch {
+	case c.gone:
+	case w.online[c.p]:
+		kick(c.p)
+	case c.state == connecting:
+		w.leaving = append(w.leaving, c.p)
+	}
+	c.gone = true
+}
+
+func kick(p *C.bp_player) {
+	m := C.CString("Quitting")
+	C.bpKick(p, m)
+	C.free(unsafe.Pointer(m))
 }
 
 func (w *World) Present(b *bot.Body) bool {
 	c := cOf(b)
-	return !c.gone.Load() && (c.state == connecting || w.online[c.p])
+	return !c.gone && (c.state == connecting || w.online[c.p])
 }
 
 // bodyOf: a real player as a Body (commands take the sender's)
@@ -143,25 +113,27 @@ func (w *World) Refresh(b *bot.Body) {
 	if !w.Present(b) {
 		return
 	}
-	e := c.entity()
-	c.mu.Lock()
-	tp := c.tp
-	c.tp = nil
-	c.mu.Unlock()
 	if c.state == connecting {
-		_, dim, ok := playing(c.p)
-		if tp == nil || !ok {
+		if !w.online[c.p] {
 			return
 		}
-		if C.bpHealth(e) <= 0 { // it died last time: it respawns first (in the server's turn), and gets a new position
-			c.f.Write(pkt(0x09, int8(0)))
+		e := c.entity()
+		if C.bpHealth(e) <= 0 { // it died last time: it respawns first, and is in the game again once it's spawned
+			C.bpRespawn(c.p)
 			return
 		}
-		c.sendMove(tp[0], tp[1], tp[2], 0, 0)
+		p := C.bpPosition(e)
+		if !c.move(float64(p.x), float64(p.y), float64(p.z), 0, 0) {
+			return
+		}
+		e, p = c.entity(), C.bpPosition(e)
 		if w.spawn == nil {
-			w.spawn = tp
+			w.spawn = &[3]float64{float64(p.x), float64(p.y), float64(p.z)}
 		}
-		b.EntityId, b.Dimension = int32(C.bpId(e)), dim
+		b.EntityId = int32(C.bpId(e))
+		if wd := C.bpEntityWorld(e); wd != nil {
+			b.Dimension = int32(C.bpDimension(wd))
+		}
 		w.conns[b.EntityId] = c
 		C.bpSetPosition(e, C.bp_vec3{x: C.double(b.X), y: C.double(b.Y), z: C.double(b.Z)})
 		c.x, c.y, c.z = b.X, b.Y, b.Z
@@ -170,14 +142,14 @@ func (w *World) Refresh(b *bot.Body) {
 		c.state = live
 		return
 	}
-	if tp != nil { // the server moved it (a teleport): a client says it's there
-		c.sendMove(tp[0], tp[1], tp[2], b.Yaw, b.Pitch)
-		b.X, b.Y, b.Z, c.x, c.y, c.z = tp[0], tp[1], tp[2], tp[0], tp[1], tp[2]
-	}
+	e := c.entity()
 	p := C.bpPosition(e)
 	if x, y, z := float64(p.x), float64(p.y), float64(p.z); x != c.x || y != c.y || z != c.z {
 		if debug {
 			fmt.Printf("tick %d %s moved by the server: %.2f %.2f %.2f -> %.2f %.2f %.2f\n", w.tick, b.Username, c.x, c.y, c.z, x, y, z)
+		}
+		if c.state == live {
+			c.move(x, y, z, b.Yaw, b.Pitch) // (accepts it, if it was a teleport)
 		}
 		b.X, b.Y, b.Z, c.x, c.y, c.z = x, y, z, x, y, z
 	}
@@ -212,10 +184,10 @@ func (w *World) Sync(b *bot.Body) {
 		if dx, dy, dz := b.X-c.x, b.Y-c.y, b.Z-c.z; dx*dx+dy*dy+dz*dz > 64 {
 			C.bpSetPosition(e, C.bp_vec3{x: C.double(b.X), y: C.double(b.Y), z: C.double(b.Z)})
 		}
-		c.sendMove(b.X, b.Y, b.Z, b.Yaw, b.Pitch)
+		c.move(b.X, b.Y, b.Z, b.Yaw, b.Pitch)
 		c.x, c.y, c.z, c.yaw, c.pitch = b.X, b.Y, b.Z, b.Yaw, b.Pitch
 	} else if c.ticks++; c.ticks >= 20 {
-		c.send(pkt(0x0A, true)) // something every second, or the server times it out
+		c.move(c.x, c.y, c.z, c.yaw, c.pitch) // (standing still, as a client would say)
 	}
 	if b.HP != c.hp && b.HP > 0 {
 		C.bpSetHealth(e, C.int(b.HP))
@@ -223,7 +195,7 @@ func (w *World) Sync(b *bot.Body) {
 	}
 	w.syncInventory(b)
 	if b.HotbarSlot != c.slot && b.HotbarSlot >= inventory.HotbarStart && b.HotbarSlot <= inventory.HotbarEnd {
-		c.send(pkt(0x10, int16(b.HotbarSlot-inventory.HotbarStart)))
+		C.bpSetHeldSlot(c.p, C.int(b.HotbarSlot-inventory.HotbarStart))
 		c.slot = b.HotbarSlot
 	}
 }
@@ -242,16 +214,19 @@ func (w *World) Hurt(b *bot.Body, dmg int16, cause string) {
 	w.Refresh(b)
 }
 
-// ---------------------------------------------------------------- actions (packets: the server handles them next tick)
+// ---------------------------------------------------------------- actions
 
-func (w *World) act(b *bot.Body, p []byte) {
+// act: what the bot changed goes to the server first, then the action (only once it's in the game)
+func (w *World) act(b *bot.Body, what string, f func(p *C.bp_player)) {
 	w.Sync(b)
-	if debug && p[0] != 0x12 {
-		fmt.Printf("tick %d %s at %.2f %.2f %.2f sends % x\n", w.tick, b.Username, b.X, b.Y, b.Z, p)
+	c := cOf(b)
+	if c.state != live || !w.Present(b) {
+		return
 	}
-	if cOf(b).state == live {
-		cOf(b).send(p)
+	if debug {
+		fmt.Printf("tick %d %s at %.2f %.2f %.2f: %s\n", w.tick, b.Username, b.X, b.Y, b.Z, what)
 	}
+	f(c.p)
 }
 
 func (w *World) held(b *bot.Body) inventory.Item {
@@ -261,32 +236,32 @@ func (w *World) held(b *bot.Body) inventory.Item {
 	return inventory.EmptyItem()
 }
 
-// use: the place packet, with what it holds
-func (w *World) use(b *bot.Body, x int32, y int8, z int32, face int8) {
-	it := w.held(b)
-	if it.TypeId <= 0 {
-		w.act(b, pkt(0x0F, x, y, z, face, int16(-1)))
-		return
-	}
-	w.act(b, pkt(0x0F, x, y, z, face, it.TypeId, int8(it.Count), int16(it.Metadata)))
+func (w *World) use(b *bot.Body, x, y, z int32, face int) {
+	w.act(b, fmt.Sprint("use ", x, y, z, face), func(p *C.bp_player) { C.bpUse(p, C.int(x), C.int(y), C.int(z), C.int(face)) })
 }
 
-func (w *World) Swing(b *bot.Body) { w.act(b, pkt(0x12, b.EntityId, int8(1))) }
+func (w *World) Swing(b *bot.Body) { w.act(b, "swing", func(p *C.bp_player) { C.bpSwing(p) }) }
 func (w *World) StartDig(b *bot.Body, x, y, z int32) {
-	w.act(b, pkt(0x0E, int8(0), x, int8(y), z, int8(1)))
+	w.act(b, fmt.Sprint("start digging ", x, y, z), func(p *C.bp_player) { C.bpDig(p, C.int(x), C.int(y), C.int(z), 1, 0) })
 }
-func (w *World) Dig(b *bot.Body, x, y, z int32) { w.act(b, pkt(0x0E, int8(2), x, int8(y), z, int8(1))) }
-func (w *World) Place(b *bot.Body, x, y, z int32, face byte) {
-	w.use(b, x, int8(y), z, int8(face))
+func (w *World) Dig(b *bot.Body, x, y, z int32) {
+	w.act(b, fmt.Sprint("dig ", x, y, z), func(p *C.bp_player) { C.bpDig(p, C.int(x), C.int(y), C.int(z), 1, 2) })
 }
-func (w *World) UseDoor(b *bot.Body, x, y, z int32) { w.use(b, x, int8(y), z, 1) }
+func (w *World) Place(b *bot.Body, x, y, z int32, face byte) { w.use(b, x, y, z, int(face)) }
+func (w *World) UseDoor(b *bot.Body, x, y, z int32)          { w.use(b, x, y, z, 1) }
 func (w *World) UseBed(b *bot.Body, x, y, z int32) (bot.BlockPos, bool) {
-	w.use(b, x, int8(y), z, 1)
+	w.use(b, x, y, z, 1)
 	return bot.BlockPos{X: x, Y: y, Z: z}, true
 }
-func (w *World) LeaveBed(b *bot.Body) { w.act(b, pkt(0x13, b.EntityId, int8(3))) }
+func (w *World) LeaveBed(b *bot.Body) {
+	w.act(b, "leave bed", func(p *C.bp_player) { C.bpLeaveBed(p) })
+}
 func (w *World) Hit(b *bot.Body, id int32) {
-	w.act(b, pkt(0x07, b.EntityId, id, true))
+	w.act(b, fmt.Sprint("hit ", id), func(p *C.bp_player) {
+		if e := C.bpEntityById(dimWorld(b.Dimension), C.int32_t(id)); e != nil {
+			C.bpAttack(p, e)
+		}
+	})
 }
 
 func (w *World) Drop(b *bot.Body, it inventory.Item, vx, vz float64) {

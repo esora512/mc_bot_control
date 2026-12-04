@@ -28,6 +28,7 @@ type World struct {
 	online    map[*C.bp_player]bool // the server's sessions, this tick
 	conns     map[int32]*conn       // the bots, by entity id
 	spawn     *[3]float64
+	leaving   []*C.bp_player // despawned while logging in: kicked once they're in
 }
 
 var world = &World{online: map[*C.bp_player]bool{}, conns: map[int32]*conn{}}
@@ -403,6 +404,13 @@ func (w *World) turn() {
 	clear(w.online)
 	for _, p := range sessions() {
 		w.online[p] = true
+	}
+	for i := 0; i < len(w.leaving); i++ {
+		if p := w.leaving[i]; w.online[p] {
+			kick(p)
+			w.leaving = append(w.leaving[:i], w.leaving[i+1:]...)
+			i--
+		}
 	}
 	w.runQueue()
 	bot.TickBots(w)

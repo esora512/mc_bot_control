@@ -29,6 +29,20 @@ The addon plugs into retromc's `addon` package: the bots tick with the world, sa
 `/bot` and `/bots`, and serve the bot page. Run the server with `--web localhost:8080` (or `BOT_WEB_ADDR`) and open
 http://localhost:8080/bot/.
 
+## Building for Betrock++
+
+`bpp/` is the bots as a Betrock++ addon. It needs addon API 7, which is on the `bot-api` branch of
+https://github.com/esora512/betrockplusplus (not upstream yet). With that checkout next to this one:
+
+```
+./build-bpp.sh   # BPP=path/to/betrockplusplus if it's elsewhere
+```
+
+Copy `bots.so` into the server's `addons/` folder. Settings come from the environment: `BOT_WEB_ADDR` (default
+`localhost:8080`), `BOT_DATA` (where bots are saved, default `bots`), `BOT_SPAWN` (`x,y,z`, the world spawn the bots
+go back to). A bot is a real player named `~Owner` on the server. Sign in on the page with the code from `/bot link`;
+there are no passwords, claims or bans on Betrock++. Spawn protection stops bots from digging near spawn, as it does players.
+
 ## Layout
 
 - `bot/`: the bots (Go, package `bot`). They see the server through the `World` interface in `bot/host.go` (blocks,
@@ -36,6 +50,8 @@ http://localhost:8080/bot/.
 - `bot/web/bot/`: the page (plain HTML and JavaScript, WebGL for 3D), embedded in the binary
 - `retromc/`: the retromc adapter: `World` on retromc's packages, where a bot's actions go through the same code as a
   connected player's (retromc's `packethandler/actions.go`), and the hookup to retromc's `addon` package
+- `bpp/`: the Betrock++ adapter (cgo, built as a shared library): a bot logs in as a player over a socketpair and
+  plays by sending client packets
 - `retromc/zz_*_test.go`: scenario tests on a real world, skipped unless `HARNESS=1` (e.g.
   `HARNESS=1 go test -run TestFightRealtime -v ./retromc`); `TestBotHarness` with `HARNESS_WEB=127.0.0.1:8181`
   runs a bot with the page for trying things in a browser

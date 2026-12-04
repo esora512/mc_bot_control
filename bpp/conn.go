@@ -172,22 +172,31 @@ func (w *World) Refresh(b *bot.Body) {
 	b.LastAttacker, b.LastAttacked = c.hitBy, c.hitAt
 }
 
-// pushedBack: the server keeps moving it back (where it goes, the server finds a block): said once in a while,
-// with what's around, so it can be fixed
+// pushedBack: the server moved it back, its player box (0.6 wide) hit something the bot, which only looks at the
+// column it's in, didn't see: a slab, bed or thick snow in the next column, say. Pushed back a few times, it moves
+// to the middle of its column, where the box stays out of the others. Still pushed back, it says so in the log.
 func (w *World) pushedBack(b *bot.Body, c *conn) {
 	c.pushed = append(c.pushed, w.tick)
 	for len(c.pushed) > 0 && w.tick-c.pushed[0] > 40 {
 		c.pushed = c.pushed[1:]
 	}
-	if len(c.pushed) != 10 {
-		return
-	}
 	x, y, z := int32(math.Floor(b.X)), int32(math.Floor(b.Y)), int32(math.Floor(b.Z))
-	s := fmt.Sprintf("bots: the server keeps moving %s back, to %.2f %.2f %.2f (blocks from its head down:", b.Username, b.X, b.Y, b.Z)
-	for dy := int32(2); dy >= -1; dy-- {
-		s += fmt.Sprintf(" %d", w.GetBlock(x, byte(y+dy), z, b.Dimension).TypeId)
+	switch len(c.pushed) {
+	case 3:
+		b.X, b.Z = float64(x)+0.5, float64(z)+0.5
+		C.bpSetPosition(c.entity(), C.bp_vec3{x: C.double(b.X), y: C.double(b.Y), z: C.double(b.Z)})
+		c.x, c.z = b.X, b.Z
+	case 10:
+		s := fmt.Sprintf("bots: the server keeps moving %s back, to %.2f %.2f %.2f (block:meta at its feet and under, x-1..x+1 by z-1..z+1:", b.Username, b.X, b.Y, b.Z)
+		for dz := int32(-1); dz <= 1; dz++ {
+			for dx := int32(-1); dx <= 1; dx++ {
+				f, u := w.GetBlock(x+dx, byte(y), z+dz, b.Dimension), w.GetBlock(x+dx, byte(y-1), z+dz, b.Dimension)
+				s += fmt.Sprintf(" %d:%d/%d:%d", f.TypeId, f.Metadata, u.TypeId, u.Metadata)
+			}
+			s += " |"
+		}
+		fmt.Println(s + ")")
 	}
-	fmt.Println(s + ")")
 }
 
 func (w *World) Sync(b *bot.Body) {

@@ -7,7 +7,6 @@ package bot
 
 import (
 	"fmt"
-	"github.com/leNicDev/retromc/packethandler"
 	"log"
 	"math"
 	"sort"
@@ -15,7 +14,6 @@ import (
 
 	"github.com/leNicDev/retromc/crafting"
 	"github.com/leNicDev/retromc/inventory"
-	"github.com/leNicDev/retromc/level"
 )
 
 type botRecipe struct {
@@ -156,7 +154,7 @@ func (b *Bot) canCraft(r *botRecipe) int {
 }
 
 // craftNow crafts up to times right here (the caller checked the table); returns how many it made
-func (b *Bot) craftNow(w *level.World, r *botRecipe, times int) int {
+func (b *Bot) craftNow(w World, r *botRecipe, times int) int {
 	made := 0
 	for ; made < times && b.canCraft(r) > 0; made++ {
 		out := inventory.NewItem(r.Out.TypeId, r.Out.Count, r.Out.Metadata)
@@ -171,15 +169,15 @@ func (b *Bot) craftNow(w *level.World, r *botRecipe, times int) int {
 		}
 	}
 	if made > 0 {
-		b.pl.MovementState.ArmSwing = true
-		packethandler.SendHeldItem(w, b.pl)
+		w.Swing(b.pl)
+		w.Sync(b.pl)
 		b.event("Crafted %d %s", made*int(r.Out.Count), itemName(r.Out.TypeId, r.Out.Metadata))
 	}
 	return made
 }
 
 // nearTable finds a crafting table within r blocks of the bot
-func (b *Bot) nearTable(w *level.World, r int32) (BlockPos, bool) {
+func (b *Bot) nearTable(w World, r int32) (BlockPos, bool) {
 	f, dim := b.feet(), b.pl.Dimension
 	best, found := int32(math.MaxInt32), BlockPos{}
 	for y := max(1, f.Y-6); y <= min(126, f.Y+6); y++ {
@@ -199,7 +197,7 @@ func (b *Bot) nearTable(w *level.World, r int32) (BlockPos, bool) {
 }
 
 // Craft: the order. 2x2 recipes right away; the rest at a crafting table (it walks to one, or puts its own down)
-func (b *Bot) Craft(w *level.World, key string, times int) (string, error) {
+func (b *Bot) Craft(w World, key string, times int) (string, error) {
 	r := recipeByKey(key)
 	if r == nil {
 		return "", fmt.Errorf("it doesn't know how to make that")
@@ -247,7 +245,7 @@ func touchingOrNear(f, t BlockPos) bool {
 }
 
 // doCraft: the task part of crafting at a table
-func (b *Bot) doCraft(w *level.World) {
+func (b *Bot) doCraft(w World) {
 	r := recipeByKey(b.Task.Recipe)
 	finish := func() { b.stationDone(w) }
 	if r == nil || b.canCraft(r) == 0 {

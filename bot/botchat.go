@@ -6,16 +6,9 @@ package bot
 
 import (
 	"errors"
-	"fmt"
-	"github.com/leNicDev/retromc/packethandler"
-	"net"
 	"strings"
 	"time"
 	"unicode"
-
-	"github.com/leNicDev/retromc/level"
-	"github.com/leNicDev/retromc/packet/packets"
-	"github.com/leNicDev/retromc/player"
 )
 
 type ChatLine struct {
@@ -55,17 +48,8 @@ func stripColours(s string) string {
 	return b.String()
 }
 
-// webConn stands in for the browser where the chat checks look at a player's connection (its address, and
-// where they'd send "you're sending messages too fast", which the page gets as the error instead)
-type webConn struct {
-	botConn
-	ip net.IP
-}
-
-func (c webConn) RemoteAddr() net.Addr { return &net.TCPAddr{IP: c.ip} }
-
 // Say sends a chat message from the bot page
-func (m *BotManager) Say(w *level.World, b *Bot, msg, ip string) (string, error) {
+func (m *BotManager) Say(w World, b *Bot, msg, ip string) (string, error) {
 	msg = strings.TrimSpace(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) {
 			return -1
@@ -84,32 +68,21 @@ func (m *BotManager) Say(w *level.World, b *Bot, msg, ip string) (string, error)
 	if w.IsBanned(b.Owner, ip) {
 		return "", errors.New("you're banned")
 	}
-	// the same limits and mutes as in game: the checks see the owner's name and the browser's address
-	as := player.NewPlayer(webConn{ip: net.ParseIP(ip)})
-	as.Username = b.Owner
-	now := time.Now()
-	if left := packethandler.MuteLeft(as, now); left > 0 {
-		return "", fmt.Errorf("you're muted for %s", left.Round(time.Second))
+	if err := w.ChatCheck(b.Owner, ip); err != nil { // the same limits and mutes as in game
+		return "", err
 	}
-	if !packethandler.ChatAllowed(w, as) {
-		if left := packethandler.MuteLeft(as, now); left > 0 {
-			return "", fmt.Errorf("you've been muted for %s for spamming", left.Round(time.Second))
-		}
-		return "", errors.New("you're sending messages too fast")
-	}
-	line := packets.ChatMessagePacket{Message: "§7[web]§f <" + b.Owner + "> " + msg}
-	w.BroadcastPacket(line.Serialize())
+	w.BroadcastWorldMsg("§7[web]§f <" + b.Owner + "> " + msg)
 	w.RelayChat(b.Owner+" (web)", msg)
 	return "Sent", nil
 }
 
 // online: the people in game (not bots)
-func online(w *level.World) []string {
+func online(w World) []string {
 	names := []string{}
-	w.ForEachPlayer(func(pl *player.Player) {
-		if !pl.IsBot && !pl.AuthPending {
+	for _, pl := range w.Players() {
+		if !pl.IsBot && pl.Ready {
 			names = append(names, pl.Username)
 		}
-	})
+	}
 	return names
 }

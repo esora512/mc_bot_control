@@ -31,9 +31,11 @@ http://localhost:8080/bot/.
 
 ## Layout
 
-- `retromc/`: the bots (Go, package `bot`), built against retromc's packages; what a bot does in the world goes through
-  the same code as a connected player's actions (retromc's `packethandler/actions.go`)
-- `retromc/web/bot/`: the page (plain HTML and JavaScript, WebGL for 3D), embedded in the binary
+- `bot/`: the bots (Go, package `bot`). They see the server through the `World` interface in `bot/host.go` (blocks,
+  containers, players, mobs, chat) and act through it (move, dig, place, hit, shoot...); a bot's player is a `Body`
+- `bot/web/bot/`: the page (plain HTML and JavaScript, WebGL for 3D), embedded in the binary
+- `retromc/`: the retromc adapter: `World` on retromc's packages, where a bot's actions go through the same code as a
+  connected player's (retromc's `packethandler/actions.go`), and the hookup to retromc's `addon` package
 - `retromc/zz_*_test.go`: scenario tests on a real world, skipped unless `HARNESS=1` (e.g.
   `HARNESS=1 go test -run TestFightRealtime -v ./retromc`); `TestBotHarness` with `HARNESS_WEB=127.0.0.1:8181`
   runs a bot with the page for trying things in a browser
@@ -56,7 +58,7 @@ The bot fights in real time too. **Attack** on a mob (click it on the map or in 
 
 While it fights, or monsters close by are after it, the fight panel lists them with their health bars (its target first, outlined in gold; click one to go after it instead), and the 3D view shows a health bar over each of them.
 
-The page's item pictures are from [ProgrammerArt](https://github.com/deathcap/ProgrammerArt) by deathcap (CC BY 4.0), see `retromc/web/bot/CREDITS.txt`.
+The page's item pictures are from [ProgrammerArt](https://github.com/deathcap/ProgrammerArt) by deathcap (CC BY 4.0), see `bot/web/bot/CREDITS.txt`.
 
 ### Crafting and building
 `/bot craft <thing> [times]` (or the Craft panel: a grid like the game's recipe book, the name shows when you point at one; click crafts one, right-click as many as it can): planks, sticks, crafting table, torches, tools, chests, furnaces, ladders, fences, stairs, doors... 2x2 recipes anywhere, the rest at a crafting table (it walks to one within 24 blocks, or puts its own down and picks it up again after). Recipes are checked against the server's own crafting code at start.

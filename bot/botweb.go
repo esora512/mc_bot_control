@@ -19,19 +19,17 @@ import (
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/leNicDev/retromc/level"
 )
 
 //go:embed web/bot
 var botWebFiles embed.FS
 
-func startBotWeb(world *level.World, addr string) {
+func StartWeb(world World, addr string) {
 	if addr == "" {
 		return
 	}
 	mux := http.NewServeMux()
-	registerBotWeb(mux, world)
+	RegisterWeb(mux, world)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)
@@ -48,8 +46,8 @@ func startBotWeb(world *level.World, addr string) {
 	}()
 }
 
-// onWorld runs f on the game loop and waits for its answer
-func onWorld[T any](world *level.World, f func() T) (T, error) {
+// OnWorld runs f on the game loop and waits for its answer
+func OnWorld[T any](world World, f func() T) (T, error) {
 	ch := make(chan T, 1)
 	world.Enqueue(func() { ch <- f() })
 	select {
@@ -113,7 +111,7 @@ type gzipWriter struct {
 
 // ---------------------------------------------------------------- handlers
 
-func registerBotWeb(mux *http.ServeMux, world *level.World) {
+func RegisterWeb(mux *http.ServeMux, world World) {
 	static, _ := fs.Sub(botWebFiles, "web/bot")
 	mux.Handle("/bot/", http.StripPrefix("/bot/", http.FileServer(http.FS(static))))
 
@@ -186,15 +184,15 @@ func registerBotWeb(mux *http.ServeMux, world *level.World) {
 		var res result
 		var err error
 		if req.Code != "" {
-			res, err = onWorld(world, func() result {
+			res, err = OnWorld(world, func() result {
 				owner, token := Bots.UseLinkCode(name, req.Code)
 				return result{owner: owner, token: token}
 			})
 		} else {
-			res, err = onWorld(world, func() result { return result{owner: name, hash: world.PasswordOf(name)} })
+			res, err = OnWorld(world, func() result { return result{owner: name, hash: world.PasswordHash(name)} })
 			// the password check is slow on purpose: do it here, not on the game loop
-			if err == nil && res.hash != "" && req.Password != "" && level.VerifyPassword(res.hash, req.Password) {
-				res, err = onWorld(world, func() result { return result{owner: name, token: Bots.NewSession(name)} })
+			if err == nil && res.hash != "" && req.Password != "" && world.VerifyPassword(res.hash, req.Password) {
+				res, err = OnWorld(world, func() result { return result{owner: name, token: Bots.NewSession(name)} })
 			} else {
 				res.token = ""
 			}
@@ -209,12 +207,12 @@ func registerBotWeb(mux *http.ServeMux, world *level.World) {
 			return
 		}
 		log.Printf("Bot page: %s signed in from %s", res.owner, ip)
-		_, _ = onWorld(world, func() bool { Bots.Save(world); return true })
+		_, _ = OnWorld(world, func() bool { Bots.Save(world); return true })
 		reply(w, http.StatusOK, map[string]string{"token": res.token, "owner": res.owner})
 	})
 
 	mux.HandleFunc("/bot/api/logout", signed(30, func(w http.ResponseWriter, r *http.Request, token, ip string) {
-		_, _ = onWorld(world, func() bool {
+		_, _ = OnWorld(world, func() bool {
 			if b := Bots.BySession(token); b != nil {
 				Bots.Logout(b, token)
 			}
@@ -228,7 +226,7 @@ func registerBotWeb(mux *http.ServeMux, world *level.World) {
 		cx, errX := strconv.ParseFloat(r.URL.Query().Get("x"), 64)
 		cz, errZ := strconv.ParseFloat(r.URL.Query().Get("z"), 64)
 		centred := errX == nil && errZ == nil && !math.IsNaN(cx) && !math.IsNaN(cz) && !math.IsInf(cx, 0) && !math.IsInf(cz, 0)
-		v, err := onWorld(world, func() *BotView {
+		v, err := OnWorld(world, func() *BotView {
 			b := Bots.BySession(token)
 			if b == nil {
 				return nil
@@ -259,7 +257,7 @@ func registerBotWeb(mux *http.ServeMux, world *level.World) {
 		cx, errX := strconv.ParseFloat(r.URL.Query().Get("x"), 64)
 		cz, errZ := strconv.ParseFloat(r.URL.Query().Get("z"), 64)
 		centred := errX == nil && errZ == nil && !math.IsNaN(cx) && !math.IsNaN(cz) && !math.IsInf(cx, 0) && !math.IsInf(cz, 0)
-		a, err := onWorld(world, func() *BotArea {
+		a, err := OnWorld(world, func() *BotArea {
 			b := Bots.BySession(token)
 			if b == nil {
 				return nil
@@ -292,7 +290,7 @@ func registerBotWeb(mux *http.ServeMux, world *level.World) {
 			err  string
 			auth bool
 		}
-		res, err := onWorld(world, func() result {
+		res, err := OnWorld(world, func() result {
 			b := Bots.BySession(token)
 			if b == nil {
 				return result{auth: true}
@@ -347,7 +345,7 @@ func registerBotWeb(mux *http.ServeMux, world *level.World) {
 			msg, err string
 			auth     bool
 		}
-		res, err := onWorld(world, func() result {
+		res, err := OnWorld(world, func() result {
 			b := Bots.BySession(token)
 			if b == nil {
 				return result{auth: true}

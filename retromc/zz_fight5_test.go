@@ -1,7 +1,8 @@
-package bot
+package retromc
 
 import (
 	"fmt"
+	"github.com/esora512/mc_bot_control/bot"
 	"os"
 	"testing"
 	"time"
@@ -19,7 +20,7 @@ func TestFightRealtime(t *testing.T) {
 	x, y, z := int32(40), int32(70), int32(40)
 	cmd := func(c string, args ...string) {
 		fmt.Println(">", c, args, on(world, func() string {
-			m, err := BotCommand(world, Bots.Get(name), c, args, "1.2.3.4")
+			m, err := bot.BotCommand(world, bot.Bots.Get(name), c, args, "1.2.3.4")
 			return fmt.Sprint(m, " ", err)
 		}))
 	}
@@ -35,8 +36,8 @@ func TestFightRealtime(t *testing.T) {
 		})
 	}
 	on(world, func() bool {
-		b := Bots.Get(name)
-		Bots.Spawn(world, b, "1.2.3.2")
+		b := bot.Bots.Get(name)
+		bot.Bots.Spawn(world, b, "1.2.3.2")
 		fill(world, x-14, 1, z-14, x+14, y-1, z+14, 1)
 		fill(world, x-14, y-1, z-14, x+14, y-1, z+14, 2)
 		fill(world, x-14, y, z-14, x+14, y+8, z+14, 0)
@@ -46,20 +47,20 @@ func TestFightRealtime(t *testing.T) {
 				delete(world.Entities, id)
 			}
 		}
-		BotPlaceForTest(b, float64(x)+0.5, float64(y), float64(z)+0.5)
-		GiveBotForTest(b, 267, 1) // an iron sword
+		bot.BotPlaceForTest(b, float64(x)+0.5, float64(y), float64(z)+0.5)
+		bot.GiveBotForTest(b, 267, 1) // an iron sword
 		world.TimeTick = 6000
 		for i := int32(0); i < 3; i++ {
 			world.SpawnMobType(constants.Zombie, x+5+i, y, z+4-2*i, 0, int32(-1))
 		}
 		return true
 	})
-	held := on(world, func() string { v := Bots.Get(name).View(world); return fmt.Sprint(v.Held) })
+	held := on(world, func() string { v := bot.Bots.Get(name).View(world); return fmt.Sprint(v.Held) })
 	fmt.Println("== three zombies (under a roof, by day); it holds slot", held, " mobs:", mobs())
 	for k := 0; k < 40; k++ {
 		time.Sleep(500 * time.Millisecond)
 		st := on(world, func() string {
-			b := Bots.Get(name)
+			b := bot.Bots.Get(name)
 			v := b.View(world)
 			en := ""
 			if v.Combat != nil {
@@ -74,7 +75,7 @@ func TestFightRealtime(t *testing.T) {
 		}
 	}
 	fmt.Println(on(world, func() string {
-		v := Bots.Get(name).View(world)
+		v := bot.Bots.Get(name).View(world)
 		s := ""
 		for i := len(v.Log) - 1; i >= 0 && i >= len(v.Log)-12; i-- {
 			s += "\n     " + v.Log[i].Msg
@@ -88,7 +89,7 @@ func TestFightRealtime(t *testing.T) {
 	for k := 0; k < 8; k++ {
 		time.Sleep(time.Second)
 		fmt.Println("  ", on(world, func() string {
-			v := Bots.Get(name).View(world)
+			v := bot.Bots.Get(name).View(world)
 			return fmt.Sprintf("task=%s status=%q", v.Task.Kind, v.Status)
 		}))
 	}
@@ -99,7 +100,7 @@ func TestFightRealtime(t *testing.T) {
 		return "gone"
 	}))
 	fmt.Println("  mobs:", mobs(), on(world, func() string {
-		v := Bots.Get(name).View(world)
+		v := bot.Bots.Get(name).View(world)
 		return "task=" + v.Task.Kind + " last: " + v.Log[0].Msg
 	}))
 
@@ -117,7 +118,7 @@ func TestFightRealtime(t *testing.T) {
 	for k := 0; k < 4; k++ {
 		time.Sleep(time.Second)
 		fmt.Println("  ", zhp(), on(world, func() string {
-			v := Bots.Get(name).View(world)
+			v := bot.Bots.Get(name).View(world)
 			return fmt.Sprintf("bot hp=%d task=%s defend=%v status=%q", v.HP, v.Task.Kind, v.Defend, v.Status)
 		}))
 	}
@@ -125,7 +126,7 @@ func TestFightRealtime(t *testing.T) {
 	for k := 0; k < 4; k++ {
 		time.Sleep(time.Second)
 		fmt.Println("  ", zhp(), on(world, func() string {
-			v := Bots.Get(name).View(world)
+			v := bot.Bots.Get(name).View(world)
 			return fmt.Sprintf("bot hp=%d task=%s defend=%v status=%q", v.HP, v.Task.Kind, v.Defend, v.Status)
 		}))
 	}

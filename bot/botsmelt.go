@@ -6,12 +6,10 @@ package bot
 
 import (
 	"fmt"
-	"github.com/leNicDev/retromc/packethandler"
 	"math"
 	"sort"
 
 	"github.com/leNicDev/retromc/inventory"
-	"github.com/leNicDev/retromc/level"
 )
 
 // botFuels: what it burns, best first (never the thing it's smelting)
@@ -44,7 +42,7 @@ func (b *Bot) smeltable(input int16) int {
 }
 
 // nearBlock finds the nearest block of one of ids within r blocks (and 6 up or down) where ok says yes
-func (b *Bot) nearBlock(w *level.World, r int32, ok func(BlockPos) bool, ids ...byte) (BlockPos, bool) {
+func (b *Bot) nearBlock(w World, r int32, ok func(BlockPos) bool, ids ...byte) (BlockPos, bool) {
 	f, dim := b.feet(), b.pl.Dimension
 	best, found := int32(math.MaxInt32), BlockPos{}
 	for y := max(1, f.Y-6); y <= min(126, f.Y+6); y++ {
@@ -69,7 +67,7 @@ func (b *Bot) nearBlock(w *level.World, r int32, ok func(BlockPos) bool, ids ...
 }
 
 // furnaceFree: nothing of anyone else's in it (or only more of what it's making), and not in someone's claim
-func (b *Bot) furnaceFree(w *level.World, p BlockPos, input int16) bool {
+func (b *Bot) furnaceFree(w World, p BlockPos, input int16) bool {
 	f := w.GetFurnace(p.X, p.Y, p.Z, b.pl.Dimension)
 	if f == nil || len(f.Items) < 3 {
 		return false
@@ -82,7 +80,7 @@ func (b *Bot) furnaceFree(w *level.World, p BlockPos, input int16) bool {
 }
 
 // Smelt: the order
-func (b *Bot) Smelt(w *level.World, input int16, n int) (string, error) {
+func (b *Bot) Smelt(w World, input int16, n int) (string, error) {
 	if !inventory.IsSmeltable(input) {
 		return "", fmt.Errorf("that doesn't smelt into anything")
 	}
@@ -107,7 +105,7 @@ func (b *Bot) Smelt(w *level.World, input int16, n int) (string, error) {
 }
 
 // doSmelt: the task part. Goal is the furnace once it has one; Done counts what it took out; Block 1: loaded.
-func (b *Bot) doSmelt(w *level.World) {
+func (b *Bot) doSmelt(w World) {
 	input, dim := int16(b.Task.Slot), b.pl.Dimension
 	out := inventory.SmeltsTo(input)
 	finish := func(why string) {
@@ -151,7 +149,7 @@ func (b *Bot) doSmelt(w *level.World) {
 		w.FurnaceSlotChanged(f, 0)
 		w.FurnaceSlotChanged(f, 1)
 		w.MarkContainerChanged(t.X, t.Z, dim)
-		packethandler.SendHeldItem(w, b.pl)
+		w.Sync(b.pl)
 		b.Task.Goal, b.Task.Block, b.Task.Want, b.Task.Done = t, 1, n, 0
 		b.wait = 0
 		return
@@ -205,7 +203,7 @@ func (b *Bot) doSmelt(w *level.World) {
 
 // stationDone ends a craft or smelt job: it picks up the table or furnace it put down for it, then goes back to
 // what it was doing before
-func (b *Bot) stationDone(w *level.World) {
+func (b *Bot) stationDone(w World) {
 	dim := b.pl.Dimension
 	own, resume := b.ownStation, b.resume
 	b.setTask(BotTask{})
@@ -237,7 +235,7 @@ func (b *Bot) hasPickaxe() bool {
 
 // placeOwn: it carries a crafting table or furnace and there's none around: it puts it down next to itself
 // (and remembers, to pick it up again when it's done)
-func (b *Bot) placeOwn(w *level.World, id int16) bool {
+func (b *Bot) placeOwn(w World, id int16) bool {
 	f := b.feet()
 	for _, d := range [][2]int32{{1, 0}, {-1, 0}, {0, 1}, {0, -1}} {
 		p := f.add(d[0], 0, d[1])

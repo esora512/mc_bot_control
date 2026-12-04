@@ -1,7 +1,8 @@
-package bot
+package retromc
 
 import (
 	"fmt"
+	"github.com/esora512/mc_bot_control/bot"
 	"os"
 	"testing"
 	"time"
@@ -17,13 +18,13 @@ func TestTwoMobs(t *testing.T) {
 	name := "tm"
 	x, y, z := int32(40), int32(70), int32(40)
 	on(world, func() bool {
-		b := Bots.Get(name)
-		Bots.Spawn(world, b, "1.2.3.3")
+		b := bot.Bots.Get(name)
+		bot.Bots.Spawn(world, b, "1.2.3.3")
 		fill(world, x-12, 1, z-12, x+12, y-1, z+12, 1)
 		fill(world, x-12, y-1, z-12, x+12, y-1, z+12, 3)
 		fill(world, x-12, y, z-12, x+12, y+8, z+12, 0)
-		BotPlaceForTest(b, float64(x)+0.5, float64(y), float64(z)+0.5)
-		GiveBotForTest(b, 276, 1)
+		bot.BotPlaceForTest(b, float64(x)+0.5, float64(y), float64(z)+0.5)
+		bot.GiveBotForTest(b, 276, 1)
 		for i := int32(0); i < 4; i++ {
 			world.SpawnMobType(constants.Zombie, x+2+i, y, z+2, 0, -1)
 		}
@@ -34,7 +35,7 @@ func TestTwoMobs(t *testing.T) {
 	for k := 0; k < 40; k++ {
 		time.Sleep(time.Second)
 		n := on(world, func() int {
-			v := Bots.Get(name).View(world)
+			v := bot.Bots.Get(name).View(world)
 			if v.Combat == nil {
 				return 0
 			}
@@ -43,7 +44,7 @@ func TestTwoMobs(t *testing.T) {
 		most = max(most, n)
 		if k < 8 {
 			fmt.Printf("t=%d enemies=%d %s\n", k, n, on(world, func() string {
-				v := Bots.Get(name).View(world)
+				v := bot.Bots.Get(name).View(world)
 				if v.Combat != nil && len(v.Combat.Log) > 0 {
 					return fmt.Sprintf("hp=%d | %v", v.HP, v.Combat.Log[max(0, len(v.Combat.Log)-4):])
 				}
@@ -53,15 +54,21 @@ func TestTwoMobs(t *testing.T) {
 	}
 	fmt.Println("RESULT most mobs in the fight at once:", most)
 	fmt.Println("== death mark next to it")
-	on(world, func() bool { SetDeathForTest(Bots.Get(name), float64(x)+1.5, float64(y), float64(z)+0.5); return true })
+	on(world, func() bool {
+		bot.SetDeathForTest(bot.Bots.Get(name), float64(x)+1.5, float64(y), float64(z)+0.5)
+		return true
+	})
 	time.Sleep(2 * time.Second)
 	fmt.Println(on(world, func() string {
-		v := Bots.Get(name).View(world)
+		v := bot.Bots.Get(name).View(world)
 		return fmt.Sprintf("death mark still there: %v; log: %s", v.Death != nil, v.Log[0].Msg)
 	}))
-	on(world, func() bool { SetDeathForTest(Bots.Get(name), float64(x)+40, float64(y), float64(z)); return true })
+	on(world, func() bool {
+		bot.SetDeathForTest(bot.Bots.Get(name), float64(x)+40, float64(y), float64(z))
+		return true
+	})
 	fmt.Println(on(world, func() string {
-		m, err := BotCommand(world, Bots.Get(name), "forgetdeath", nil, "1.2.3.4")
-		return fmt.Sprint("forgetdeath: ", m, " ", err, " still there: ", Bots.Get(name).View(world).Death != nil)
+		m, err := bot.BotCommand(world, bot.Bots.Get(name), "forgetdeath", nil, "1.2.3.4")
+		return fmt.Sprint("forgetdeath: ", m, " ", err, " still there: ", bot.Bots.Get(name).View(world).Death != nil)
 	}))
 }

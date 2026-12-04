@@ -6,16 +6,13 @@ package bot
 
 import (
 	"container/heap"
-	"github.com/leNicDev/retromc/packethandler"
 	"math"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/leNicDev/retromc/constants"
-	"github.com/leNicDev/retromc/entities"
 	"github.com/leNicDev/retromc/inventory"
-	"github.com/leNicDev/retromc/level"
 )
 
 // blocks a bot may dig through on its way (all of them generate naturally)
@@ -45,7 +42,7 @@ func passableBlock(b constants.WBlock) bool {
 	case 8, 9, 10, 11, 30, 51, 90: // water, lava, cobweb, fire, portal
 		return false
 	}
-	return entities.HasNoCollision(b)
+	return noCollision[b.TypeId]
 }
 
 func solidGround(b constants.WBlock) bool {
@@ -59,7 +56,7 @@ func solidGround(b constants.WBlock) bool {
 	return true
 }
 
-func blockAt(w *level.World, p BlockPos, dim int32) constants.WBlock {
+func blockAt(w World, p BlockPos, dim int32) constants.WBlock {
 	if p.Y < 0 {
 		return constants.WBlock{TypeId: 7}
 	}
@@ -69,9 +66,9 @@ func blockAt(w *level.World, p BlockPos, dim int32) constants.WBlock {
 	return w.GetBlock(p.X, byte(p.Y), p.Z, dim)
 }
 
-func passable(w *level.World, p BlockPos, dim int32) bool { return passableBlock(blockAt(w, p, dim)) }
+func passable(w World, p BlockPos, dim int32) bool { return passableBlock(blockAt(w, p, dim)) }
 
-func isLiquid(w *level.World, p BlockPos, dim int32) bool {
+func isLiquid(w World, p BlockPos, dim int32) bool {
 	b := blockAt(w, p, dim)
 	return b.IsFluid()
 }
@@ -83,7 +80,7 @@ func isWater(b constants.WBlock) bool { return b.TypeId == 8 || b.TypeId == 9 }
 const floatY = 0.3
 
 // floating: the bot can swim at p, at the top of the water with air over it (it doesn't dive)
-func floating(w *level.World, p BlockPos, dim int32) bool {
+func floating(w World, p BlockPos, dim int32) bool {
 	if p.Y < 1 || p.Y > 125 || !isWater(blockAt(w, p, dim)) {
 		return false
 	}
@@ -108,13 +105,13 @@ func swimCells(c, n BlockPos, cFloat bool) (cells []BlockPos, ok bool) {
 	return cells, true
 }
 
-func standable(w *level.World, p BlockPos, dim int32) bool {
+func standable(w World, p BlockPos, dim int32) bool {
 	return p.Y >= 1 && p.Y < 127 && passable(w, p, dim) && passable(w, p.add(0, 1, 0), dim) &&
 		solidGround(blockAt(w, p.add(0, -1, 0), dim))
 }
 
 // groundAt finds a place to stand in the column x, z, as close to y as it can
-func groundAt(w *level.World, x, z, y int32, dim int32) (BlockPos, bool) {
+func groundAt(w World, x, z, y int32, dim int32) (BlockPos, bool) {
 	for d := int32(0); d < 128; d++ {
 		for _, cy := range []int32{y + d, y - d} {
 			if p := (BlockPos{x, cy, z}); standable(w, p, dim) {
@@ -128,7 +125,7 @@ func groundAt(w *level.World, x, z, y int32, dim int32) (BlockPos, bool) {
 var sixSides = [6][3]int32{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}
 
 // diggable: a natural block that isn't claimed and has no water or lava next to it
-func diggable(w *level.World, p BlockPos, dim int32) bool {
+func diggable(w World, p BlockPos, dim int32) bool {
 	if p.Y < 1 || p.Y > 126 || !botPathDig[blockAt(w, p, dim).TypeId] || w.IsClaimed(p.X, p.Y, p.Z, dim) {
 		return false
 	}
@@ -141,7 +138,7 @@ func diggable(w *level.World, p BlockPos, dim int32) bool {
 }
 
 // exposed: the block touches air (or water), so a player could have seen it
-func exposed(w *level.World, p BlockPos, dim int32) bool {
+func exposed(w World, p BlockPos, dim int32) bool {
 	for _, d := range sixSides {
 		b := blockAt(w, p.add(d[0], d[1], d[2]), dim)
 		if passableBlock(b) || b.IsFluid() {
@@ -152,7 +149,7 @@ func exposed(w *level.World, p BlockPos, dim int32) bool {
 }
 
 // targetable: the bot may go for this block. Ores only once they're in sight, so a bot can't be an x-ray.
-func targetable(w *level.World, p BlockPos, dim int32) bool {
+func targetable(w World, p BlockPos, dim int32) bool {
 	b := blockAt(w, p, dim)
 	if !botCanMine(b.TypeId) || p.Y < 1 || w.IsClaimed(p.X, p.Y, p.Z, dim) {
 		return false
@@ -167,7 +164,7 @@ func targetable(w *level.World, p BlockPos, dim int32) bool {
 
 // reachSafely: from feet the bot can mine t without falling: like touching, but the block under its own feet only
 // when there's solid ground right under that (a one-block step down), never over a cave or lava
-func reachSafely(w *level.World, feet, t BlockPos, dim int32) bool {
+func reachSafely(w World, feet, t BlockPos, dim int32) bool {
 	if !touching(feet, t) {
 		return false
 	}
@@ -240,7 +237,7 @@ type pathOpts struct {
 }
 
 // findPath returns the steps (start not included) to a place where goal is true, heading for target
-func findPath(w *level.World, start BlockPos, dim int32, goal func(BlockPos) bool, target BlockPos, allowDig bool, maxNodes int, o pathOpts) ([]BlockPos, bool) {
+func findPath(w World, start BlockPos, dim int32, goal func(BlockPos) bool, target BlockPos, allowDig bool, maxNodes int, o pathOpts) ([]BlockPos, bool) {
 	keep := o.keep
 	// when it may dig, a step costs a few times a block of distance, so lean on the distance more
 	// (not the shortest way, but it finds one deep underground before running out of tries)
@@ -371,7 +368,7 @@ const (
 )
 
 // walkTo moves the bot one tick closer to a place where goal is true
-func (b *Bot) walkTo(w *level.World, goal func(BlockPos) bool, target BlockPos) int {
+func (b *Bot) walkTo(w World, goal func(BlockPos) bool, target BlockPos) int {
 	dim := b.pl.Dimension
 	if !b.stepping && len(b.path) == 0 {
 		f := b.feet()
@@ -405,7 +402,7 @@ func (b *Bot) walkTo(w *level.World, goal func(BlockPos) bool, target BlockPos) 
 }
 
 // step works on the next block of the path: digs what's in the way, then walks there. false: the way is blocked.
-func (b *Bot) step(w *level.World) bool {
+func (b *Bot) step(w World) bool {
 	if len(b.path) == 0 {
 		return true
 	}
@@ -559,7 +556,7 @@ func digTicks(block byte, held inventory.Item) int {
 		speed = 1
 	}
 	per := speed / hard / 100
-	if packethandler.CanHarvest(block, held) {
+	if canHarvest(block, held) {
 		per = speed / hard / 30
 	}
 	return int(math.Ceil(1 / per))
@@ -651,28 +648,28 @@ func MineableNames() []string {
 // ---------------------------------------------------------------- doors
 
 // doorOpen: the door block at p stands open
-func doorOpen(w *level.World, p BlockPos, dim int32) bool {
+func doorOpen(w World, p BlockPos, dim int32) bool {
 	m := blockAt(w, p, dim).Metadata
-	return packethandler.DoorOpen(m)
+	return doorOpenMeta(m)
 }
 
 // openDoor opens the wooden door at p (both halves, the normal way, with its sound) and remembers to close it
-func (b *Bot) openDoor(w *level.World, p BlockPos) {
+func (b *Bot) openDoor(w World, p BlockPos) {
 	dim := b.pl.Dimension
 	if doorOpen(w, p, dim) {
 		return
 	}
-	if packethandler.DoorTop(blockAt(w, p, dim).Metadata) {
+	if doorTopMeta(blockAt(w, p, dim).Metadata) {
 		p = p.add(0, -1, 0) // (the lower half is the door)
 	}
 	b.lookAt(float64(p.X)+0.5, float64(p.Y)+1, float64(p.Z)+0.5)
-	b.pl.MovementState.ArmSwing = true
-	packethandler.UseDoor(w, b.pl, p.X, p.Y, p.Z, dim)
+	w.Swing(b.pl)
+	w.UseDoor(b.pl, p.X, p.Y, p.Z)
 	b.doorOpened = &p
 }
 
 // closeDoorBehind: once it's through a door it opened, it shuts it again (so nothing follows it in)
-func (b *Bot) closeDoorBehind(w *level.World) {
+func (b *Bot) closeDoorBehind(w World) {
 	d := b.doorOpened
 	if d == nil {
 		return
@@ -683,7 +680,7 @@ func (b *Bot) closeDoorBehind(w *level.World) {
 	}
 	b.doorOpened = nil
 	if blockAt(w, *d, b.pl.Dimension).TypeId == 64 && doorOpen(w, *d, b.pl.Dimension) && abs32(f.X-d.X)+abs32(f.Z-d.Z) <= 3 {
-		packethandler.UseDoor(w, b.pl, d.X, d.Y, d.Z, b.pl.Dimension)
+		w.UseDoor(b.pl, d.X, d.Y, d.Z)
 	}
 }
 

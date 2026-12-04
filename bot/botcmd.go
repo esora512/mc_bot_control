@@ -5,7 +5,6 @@ package bot
 import (
 	"encoding/base64"
 	"fmt"
-	"github.com/leNicDev/retromc/packethandler"
 	"math"
 	"sort"
 	"strconv"
@@ -13,10 +12,7 @@ import (
 
 	"github.com/leNicDev/retromc/constants"
 	"github.com/leNicDev/retromc/crafting"
-	"github.com/leNicDev/retromc/entities"
 	"github.com/leNicDev/retromc/inventory"
-	"github.com/leNicDev/retromc/level"
-	"github.com/leNicDev/retromc/player"
 )
 
 var botHelp = []string{
@@ -34,15 +30,12 @@ var botHelp = []string{
 	"/bot status    /bot link - a code for the web page",
 }
 
-// handleBotCommand: true when your inventory changed and the client should get it again
-func handleBotCommand(w *level.World, pl *player.Player, args []string) bool {
-	if pl.IsBot {
-		return false
-	}
+// HandleBotCommand: /bot, typed by pl (from address ip). true: pl's inventory changed (the adapter syncs it)
+func HandleBotCommand(w World, pl *Body, ip string, args []string) bool {
 	b := Bots.Get(pl.Username)
-	say := func(format string, a ...any) { packethandler.SendMessage(pl, fmt.Sprintf(format, a...)) }
+	say := func(format string, a ...any) { w.Tell(pl.Username, fmt.Sprintf(format, a...)) }
 	if len(args) == 0 {
-		packethandler.SendMessage(pl, botHelp...)
+		w.Tell(pl.Username, botHelp...)
 		return false
 	}
 	near := func() bool {
@@ -92,7 +85,7 @@ func handleBotCommand(w *level.World, pl *player.Player, args []string) bool {
 			it = inventory.EmptyItem()
 		}
 		pl.Inventory.Items[pl.HotbarSlot] = it
-		packethandler.SendHeldItem(w, pl)
+		w.Sync(pl)
 		b.event("Got %d %s from you", before-it.Count, name)
 		say("Handed over")
 		return true
@@ -114,7 +107,7 @@ func handleBotCommand(w *level.World, pl *player.Player, args []string) bool {
 			}
 			b.pl.Inventory.Items[i] = it
 		}
-		packethandler.SendHeldItem(w, b.pl)
+		w.Sync(b.pl)
 		say("Took %d items from your bot", n)
 		return true
 	default:
@@ -130,7 +123,7 @@ func handleBotCommand(w *level.World, pl *player.Player, args []string) bool {
 				return false
 			}
 		}
-		msg, err := BotCommand(w, b, strings.ToLower(args[0]), extra, packethandler.RemoteIP(pl.Connection))
+		msg, err := BotCommand(w, b, strings.ToLower(args[0]), extra, ip)
 		if err != nil {
 			say("§c%s", err.Error())
 			return false
@@ -140,26 +133,26 @@ func handleBotCommand(w *level.World, pl *player.Player, args []string) bool {
 	return false
 }
 
-// handleBotsAdmin: the kill switch, for admins (the ban permission): /bots off | on | status | stop <player>
-func handleBotsAdmin(w *level.World, pl *player.Player, args []string) {
-	say := func(format string, a ...any) { packethandler.SendMessage(pl, fmt.Sprintf(format, a...)) }
+// HandleBotsAdmin: the kill switch, for admins (the ban permission): /bots off | on | status | stop <player>
+func HandleBotsAdmin(w World, name string, args []string) {
+	say := func(format string, a ...any) { w.Tell(name, fmt.Sprintf(format, a...)) }
 	cmd := ""
 	if len(args) > 0 {
 		cmd = strings.ToLower(args[0])
 	}
 	switch cmd {
 	case "off":
-		n := Bots.SwitchOff(w, pl.Username)
+		n := Bots.SwitchOff(w, name)
 		say("Bots are switched off (%d called back). /bots on to allow them again", n)
 	case "on":
-		Bots.SwitchOn(w, pl.Username)
+		Bots.SwitchOn(w, name)
 		say("Bots are allowed again")
 	case "stop":
 		if len(args) < 2 {
 			say("\u00A7c/bots stop <player>")
 			return
 		}
-		if Bots.Stop(w, args[1], pl.Username) {
+		if Bots.Stop(w, args[1], name) {
 			say("Called back %s's bot", args[1])
 		} else {
 			say("\u00A7c%s has no bot out", args[1])
@@ -179,7 +172,7 @@ func handleBotsAdmin(w *level.World, pl *player.Player, args []string) {
 }
 
 // BotCommand runs one order, from chat or the web page. ip: where it came from (for the one-bot-per-address rule).
-func BotCommand(w *level.World, b *Bot, cmd string, args []string, ip string) (string, error) {
+func BotCommand(w World, b *Bot, cmd string, args []string, ip string) (string, error) {
 	switch cmd {
 	case "say": // chat works whether the bot is out or not
 		return Bots.Say(w, b, strings.Join(args, " "), ip)
@@ -347,7 +340,7 @@ func BotCommand(w *level.World, b *Bot, cmd string, args []string, ip string) (s
 		return fmt.Sprintf("Mining %d %s", count, blockName(id)), nil
 	case "come":
 		owner, ok := w.GetPlayerByUsername(b.Owner)
-		if !ok || owner.IsBot || !owner.LoggedIn || owner.Dimension != b.pl.Dimension {
+		if !ok || owner.IsBot || !owner.Ready || owner.Dimension != b.pl.Dimension {
 			return "", fmt.Errorf("you need to be online, in the bot's dimension")
 		}
 		b.setTask(BotTask{Kind: "come"})
@@ -526,7 +519,7 @@ func BotCommand(w *level.World, b *Bot, cmd string, args []string, ip string) (s
 	return "", fmt.Errorf("unknown order %q, try /bot", cmd)
 }
 
-func nearestChest(w *level.World, pl *player.Player) (BlockPos, bool) {
+func nearestChest(w World, pl *Body) (BlockPos, bool) {
 	f := BlockPos{int32(math.Floor(pl.X)), int32(math.Floor(pl.Y)), int32(math.Floor(pl.Z))}
 	best, found := 1e9, BlockPos{}
 	for dy := int32(-2); dy <= 3; dy++ {
@@ -637,14 +630,14 @@ type BotEntity struct {
 }
 
 // View is what the page shows, with the players, bots, mobs and items around the bot
-func (b *Bot) View(w *level.World) BotView {
+func (b *Bot) View(w World) BotView {
 	x, _, z, _ := b.where()
 	return b.ViewAt(w, x, z)
 }
 
 // ViewAt is View with what's around (x, z) instead: the page's camera, which may be looking elsewhere on the map
 // (it's kept near the bot, like the map area)
-func (b *Bot) ViewAt(w *level.World, cx, cz float64) BotView {
+func (b *Bot) ViewAt(w World, cx, cz float64) BotView {
 	v := BotView{Owner: b.Owner, Name: BotName(b.Owner), Out: b.pl != nil, Status: b.status, Anim: b.anim,
 		Task: b.Task, Stats: b.Stats, Home: b.Home, Death: b.Death, Tick: Bots.tick, Path: []BlockPos{}, Items: []BotItemView{}}
 	v.Skin = SkinColors(b.Owner)
@@ -689,7 +682,7 @@ func (b *Bot) ViewAt(w *level.World, cx, cz float64) BotView {
 	for _, id := range BotMineable {
 		v.Mineable = append(v.Mineable, blockName(id))
 	}
-	if owner, ok := w.GetPlayerByUsername(b.Owner); ok && owner.LoggedIn && !owner.IsBot {
+	if owner, ok := w.GetPlayerByUsername(b.Owner); ok && owner.Ready && !owner.IsBot {
 		v.OwnerOn = true
 	}
 	for i := len(b.Log) - 1; i >= 0; i-- {
@@ -731,45 +724,35 @@ func (b *Bot) ViewAt(w *level.World, cx, cz float64) BotView {
 
 // nearbyEntities: what's in the map box around (x, z) (clamped near the bot, like the map area). Players and bots
 // always make it; mobs and dropped items are capped, nearest first, so a pile of drops can't push anyone out.
-func nearbyEntities(w *level.World, b *Bot, x, z float64, dim int32) []BotEntity {
+func nearbyEntities(w World, b *Bot, x, z float64, dim int32) []BotEntity {
 	bx, _, bz, _ := b.where()
 	if d := math.Hypot(x-bx, z-bz); d > botMapReach {
 		x, z = bx+(x-bx)*botMapReach/d, bz+(z-bz)*botMapReach/d
 	}
 	var people, mobs, items []BotEntity
-	for _, e := range w.Entities {
-		if e.GetDim() != dim {
+	far := func(ex, ez float64) bool {
+		return math.Abs(ex-x) > botAreaRadius+4 || math.Abs(ez-z) > botAreaRadius+4
+	}
+	for _, t := range w.Players() {
+		if t.Dimension != dim || far(t.X, t.Z) || !t.Ready || b.pl != nil && t.EntityId == b.pl.EntityId || t.HP <= 0 {
 			continue
 		}
-		ex, ey, ez := e.GetPosition()
-		if math.Abs(ex-x) > botAreaRadius+4 || math.Abs(ez-z) > botAreaRadius+4 {
-			continue
+		be := BotEntity{X: t.X, Y: t.Y, Z: t.Z, Id: t.EntityId, Kind: "player", Name: t.Username}
+		if t.IsBot {
+			be.Kind, be.Skin = "bot", ownerSkin(t.Username)
+		} else {
+			be.Skin = SkinColors(t.Username)
 		}
-		be := BotEntity{X: ex, Y: ey, Z: ez, Id: e.GetEntityId()}
-		switch t := e.(type) {
-		case *player.Player:
-			if !t.LoggedIn || t == b.pl || t.HP <= 0 || t.AuthPending {
-				continue
-			}
-			be.Kind, be.Name = "player", t.Username
-			if t.IsBot {
-				be.Kind, be.Skin = "bot", ownerSkin(t.Username)
-			} else {
-				be.Skin = SkinColors(t.Username)
-			}
-			people = append(people, be)
-		case *entities.Mob:
-			if t.GetHP() <= 0 {
-				continue
-			}
-			be.Kind, be.Name = "mob", strings.ToLower(t.GetName())
-			mobs = append(mobs, be)
-		case *entities.DroppedItem:
-			if t.Dead || t.CollectorId != -1 {
-				continue
-			}
-			be.Kind, be.Item = "item", t.ItemId
-			items = append(items, be)
+		people = append(people, be)
+	}
+	for _, t := range w.Mobs(dim) {
+		if t.HP > 0 && !far(t.X, t.Z) {
+			mobs = append(mobs, BotEntity{X: t.X, Y: t.Y, Z: t.Z, Id: t.EntityId, Kind: "mob", Name: strings.ToLower(t.Name)})
+		}
+	}
+	for _, t := range w.Items(dim) {
+		if !far(t.X, t.Z) {
+			items = append(items, BotEntity{X: t.X, Y: t.Y, Z: t.Z, Id: t.EntityId, Kind: "item", Item: int32(t.Item.TypeId)})
 		}
 	}
 	nearest := func(list []BotEntity, keep int) []BotEntity {
@@ -823,12 +806,12 @@ func (b *Bot) where() (x, y, z float64, dim int32) {
 }
 
 // loadForMap loads up to 3 missing chunks of the box around (cx, cz), closest to the middle first
-func (b *Bot) loadForMap(w *level.World, cx, cz int32, dim int32) {
-	bcx, bcz := level.ChunkOf(b.pl.X), level.ChunkOf(b.pl.Z)
+func (b *Bot) loadForMap(w World, cx, cz int32, dim int32) {
+	bcx, bcz := chunkOf(b.pl.X), chunkOf(b.pl.Z)
 	type ch struct{ x, z, d int32 }
 	var missing []ch
-	for x := level.WorldToChunkCoord(cx - botAreaRadius); x <= level.WorldToChunkCoord(cx+botAreaRadius); x++ {
-		for z := level.WorldToChunkCoord(cz - botAreaRadius); z <= level.WorldToChunkCoord(cz+botAreaRadius); z++ {
+	for x := chunkCoord(cx - botAreaRadius); x <= chunkCoord(cx+botAreaRadius); x++ {
+		for z := chunkCoord(cz - botAreaRadius); z <= chunkCoord(cz+botAreaRadius); z++ {
 			if max(abs32(x-bcx), abs32(z-bcz)) > botMapLoad || w.ChunkExists(x, z, dim) {
 				continue
 			}
@@ -838,14 +821,14 @@ func (b *Bot) loadForMap(w *level.World, cx, cz int32, dim int32) {
 	}
 	sort.Slice(missing, func(i, j int) bool { return missing[i].d < missing[j].d })
 	for i := 0; i < len(missing) && i < 3; i++ {
-		w.GetOrCreateChunk(missing[i].x, missing[i].z, dim)
+		w.LoadChunk(missing[i].x, missing[i].z, dim)
 	}
 }
 
 // Area: the box around (x, z), which the page asks for around its camera, a little ahead of where it's moving.
 // It stays within botMapReach blocks of the bot. Chunks in the box that aren't loaded get loaded, a few per call,
 // closest to the middle first (within botMapLoad chunks of the bot), so the next look has them.
-func (b *Bot) Area(w *level.World, x, z float64, centred bool) BotArea {
+func (b *Bot) Area(w World, x, z float64, centred bool) BotArea {
 	bx, by, bz, dim := b.where()
 	if !centred {
 		x, z = bx, bz
@@ -910,7 +893,7 @@ func (b *Bot) Area(w *level.World, x, z float64, centred bool) BotArea {
 	a.Blocks = base64.StdEncoding.EncodeToString(ids)
 	a.Meta = base64.StdEncoding.EncodeToString(meta)
 	a.Light = base64.StdEncoding.EncodeToString(light)
-	a.Time = w.TimeTick % 24000
+	a.Time = w.TimeOfDay() % 24000
 	return a
 }
 
@@ -926,7 +909,7 @@ func seeThrough(b constants.WBlock) bool {
 
 // chestMove: move the stack in home chest slot a to slot b (both halves of a double chest count, 0-53): onto a
 // like stack as much as fits, else the two swap places. Only rearranging: from the page, wherever the bot is.
-func (b *Bot) chestMove(w *level.World, args []string) (string, error) {
+func (b *Bot) chestMove(w World, args []string) (string, error) {
 	if len(args) != 2 {
 		return "", fmt.Errorf("chestmove <from slot> <to slot>")
 	}
@@ -967,6 +950,5 @@ func (b *Bot) chestMove(w *level.World, args []string) (string, error) {
 		chest.Items[from], chest.Items[to] = c, a
 	}
 	w.MarkChestChanged(chest, b.HomeDim)
-	packethandler.SendChestContents(w, nil, chest)
 	return "Moved", nil
 }

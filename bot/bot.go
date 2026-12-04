@@ -1,6 +1,6 @@
 package bot
 
-// Helper bots ("second monitor content"): every player can own one bot. A bot is a real *player.Player that lives
+// Helper bots ("second monitor content"): every player can own one bot. A bot is a real *Body that lives
 // only on the server (its connection drops everything written to it), so other players see an ordinary player,
 // item pickup, mob targeting and damage work as for anyone, and the bot breaks blocks through the same handler a
 // client's dig packet goes through (reach, claims, tool wear and drops included). The owner steers it with /bot in
@@ -13,10 +13,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/leNicDev/retromc/packethandler"
 	"log"
 	"math"
-	"net"
 	"os"
 	"path/filepath"
 	"sort"
@@ -26,11 +24,7 @@ import (
 
 	"github.com/leNicDev/retromc/constants"
 	"github.com/leNicDev/retromc/crafting"
-	"github.com/leNicDev/retromc/entities"
 	"github.com/leNicDev/retromc/inventory"
-	"github.com/leNicDev/retromc/level"
-	"github.com/leNicDev/retromc/packet/packets"
-	"github.com/leNicDev/retromc/player"
 )
 
 const (
@@ -116,7 +110,7 @@ type Bot struct {
 	PlanDim  int32       `json:"planDim,omitempty"`
 	Held     int         `json:"held,omitempty"` // the hotbar slot (36-44) in its hand
 
-	pl                     *player.Player
+	pl                     *Body
 	spawnIP                string
 	status                 string
 	anim                   string
@@ -182,7 +176,6 @@ type BotManager struct {
 	chatSeq int64
 	bots    map[string]*Bot
 	codes   map[string]botCode
-	tracker *entities.EntityTracker
 	tick    int64
 	saveMu  sync.Mutex
 }
@@ -220,23 +213,6 @@ func (b *Bot) event(format string, args ...any) {
 	}
 }
 
-// ---------------------------------------------------------------- connection with nobody behind it
-
-type botConn struct{}
-type botAddr struct{}
-
-func (botAddr) Network() string { return "bot" }
-func (botAddr) String() string  { return "bot:0" }
-
-func (botConn) Read([]byte) (int, error)         { return 0, errors.New("bots don't send packets") }
-func (botConn) Write(p []byte) (int, error)      { return len(p), nil }
-func (botConn) Close() error                     { return nil }
-func (botConn) LocalAddr() net.Addr              { return botAddr{} }
-func (botConn) RemoteAddr() net.Addr             { return botAddr{} }
-func (botConn) SetDeadline(time.Time) error      { return nil }
-func (botConn) SetReadDeadline(time.Time) error  { return nil }
-func (botConn) SetWriteDeadline(time.Time) error { return nil }
-
 // ---------------------------------------------------------------- spawning
 
 func (m *BotManager) online() int {
@@ -251,7 +227,7 @@ func (m *BotManager) online() int {
 
 // Spawn puts the bot into the world: next to its owner when they're online, else where it was last, else at home.
 // ip is where the request came from; one address can only run one bot at a time.
-func (m *BotManager) Spawn(w *level.World, b *Bot, ip string) error {
+func (m *BotManager) Spawn(w World, b *Bot, ip string) error {
 	if b.pl != nil {
 		return errors.New("your bot is already out")
 	}
@@ -268,20 +244,21 @@ func (m *BotManager) Spawn(w *level.World, b *Bot, ip string) error {
 			}
 		}
 	}
-	x, y, z, dim := float64(player.SpawnX)+0.5, float64(player.SpawnY), float64(player.SpawnZ)+0.5, int32(0)
+	sx, sy, sz := w.SpawnPoint()
+	x, y, z, dim := sx+0.5, sy, sz+0.5, int32(0)
 	switch owner, ok := w.GetPlayerByUsername(b.Owner); {
 	case b.toSpawn && b.bedSpot(w) != nil: // next to its bed
 		p := b.bedSpot(w)
 		x, y, z, dim = float64(p.X)+0.5, float64(p.Y), float64(p.Z)+0.5, 0
 	case b.toSpawn: // brought back at the world spawn (the owner's "respawn")
-	case ok && owner.LoggedIn && !owner.IsBot && owner.HP > 0:
+	case ok && owner.Ready && !owner.IsBot && owner.HP > 0:
 		x, y, z, dim = owner.X, owner.Y, owner.Z, owner.Dimension
 	case b.Pos != nil:
 		x, y, z, dim = b.Pos.X, b.Pos.Y, b.Pos.Z, b.Pos.Dim
 	case b.Home != nil:
 		x, y, z, dim = float64(b.Home.X)+0.5, float64(b.Home.Y)+1, float64(b.Home.Z)+0.5, b.HomeDim
 	}
-	if dim != 0 && dim != -1 && dim != level.SkyDim {
+	if dim != 0 && dim != -1 && dim != skyDim {
 		dim = 0
 	}
 	feet := BlockPos{int32(math.Floor(x)), int32(math.Floor(y + 0.01)), int32(math.Floor(z))}
@@ -291,11 +268,8 @@ func (m *BotManager) Spawn(w *level.World, b *Bot, ip string) error {
 			return errors.New("couldn't find a place to stand")
 		}
 	}
-	pl := player.NewPlayer(botConn{})
-	pl.IsBot = true
-	pl.Username = BotName(b.Owner)
-	pl.LoggedIn = true
-	pl.Dimension = dim
+	pl := &Body{Username: BotName(b.Owner), Dimension: dim, HP: 20, HotbarSlot: inventory.HotbarStart,
+		Inventory: inventory.NewInventory(45)}
 	if len(b.Items) == len(pl.Inventory.Items) {
 		copy(pl.Inventory.Items, b.Items)
 	}
@@ -309,7 +283,10 @@ func (m *BotManager) Spawn(w *level.World, b *Bot, ip string) error {
 		fy += floatY
 	}
 	b.place(float64(feet.X)+0.5, fy, float64(feet.Z)+0.5)
-	w.AddPlayer(pl)
+	if err := w.Spawn(pl); err != nil {
+		b.pl = nil
+		return err
+	}
 	b.Spawned = true
 	b.spawnIP = ip
 	b.lastHP = pl.HP
@@ -330,14 +307,13 @@ func (b *Bot) Watched() { b.watchedAt = time.Now() }
 
 // Respawn: the owner's way out when the bot is stuck. It dies where it is (dropping what it carries there, like any
 // death, so this can't carry a bag anywhere) and comes back at the world spawn.
-func (m *BotManager) Respawn(w *level.World, b *Bot) error {
+func (m *BotManager) Respawn(w World, b *Bot) error {
 	pl := b.pl
 	if pl == nil || pl.HP <= 0 {
 		return errors.New("your bot isn't out")
 	}
 	b.hurtBy, b.toSpawn = "sent back to spawn", true
-	pl.SetHP(0)
-	packethandler.KillPlayer(w, pl)
+	w.Kill(pl)
 	w.BroadcastWorldMsg(fmt.Sprintf("\u00A77%s's bot was sent back to spawn", b.Owner))
 	w.RelayEvent(BotName(b.Owner), b.Owner+"'s bot was sent back to spawn")
 	return nil
@@ -346,7 +322,7 @@ func (m *BotManager) Respawn(w *level.World, b *Bot) error {
 // ---------------------------------------------------------------- the kill switch
 
 // SwitchOff calls every bot back and lets none out until SwitchOn; it stays off across restarts
-func (m *BotManager) SwitchOff(w *level.World, by string) int {
+func (m *BotManager) SwitchOff(w World, by string) int {
 	n := 0
 	for _, b := range m.bots {
 		if b.pl != nil {
@@ -363,7 +339,7 @@ func (m *BotManager) SwitchOff(w *level.World, by string) int {
 	return n
 }
 
-func (m *BotManager) SwitchOn(w *level.World, by string) {
+func (m *BotManager) SwitchOn(w World, by string) {
 	m.off = false
 	m.Save(w)
 	log.Printf("bots: %s switched bots on", by)
@@ -374,7 +350,7 @@ func (m *BotManager) SwitchOn(w *level.World, by string) {
 func (m *BotManager) Off() bool { return m.off }
 
 // Stop calls one player's bot back (an admin's /bots stop <player>)
-func (m *BotManager) Stop(w *level.World, owner, by string) bool {
+func (m *BotManager) Stop(w World, owner, by string) bool {
 	for name, b := range m.bots {
 		if strings.EqualFold(name, owner) && b.pl != nil {
 			b.event("Called back by %s", by)
@@ -400,7 +376,7 @@ func (m *BotManager) Out() []string {
 }
 
 // Despawn takes the bot out of the world and keeps its bag and position for next time
-func (m *BotManager) Despawn(w *level.World, b *Bot) {
+func (m *BotManager) Despawn(w World, b *Bot) {
 	pl := b.pl
 	if pl == nil {
 		return
@@ -409,11 +385,7 @@ func (m *BotManager) Despawn(w *level.World, b *Bot) {
 	b.Items = append([]inventory.Item(nil), pl.Inventory.Items...)
 	b.Pos = &BotMark{X: pl.X, Y: pl.Y, Z: pl.Z, Dim: pl.Dimension}
 	b.Held = int(pl.HotbarSlot)
-	w.BroadcastPacket(packets.NewEntityDespawnPacket(pl.GetEntityId()))
-	w.RemovePlayer(pl)
-	if m.tracker != nil {
-		m.tracker.ResetEntity(pl.GetEntityId())
-	}
+	w.Despawn(pl)
 	b.pl = nil
 	b.Spawned = false
 	b.clearNav()
@@ -428,7 +400,7 @@ func (b *Bot) clearNav() {
 }
 
 // bedSpot: where it gets up next to the bed it last slept in, like a player does (nil: the bed is gone, or boxed in)
-func (b *Bot) bedSpot(w *level.World) *BlockPos {
+func (b *Bot) bedSpot(w World) *BlockPos {
 	bed := b.BedSpawn
 	if bed == nil || w.GetBlock(bed.X, byte(bed.Y), bed.Z, 0).TypeId != 26 {
 		return nil
@@ -460,12 +432,6 @@ func (b *Bot) place(x, y, z float64) {
 	pl := b.pl
 	b.Stats.Walked += math.Sqrt((pl.X-x)*(pl.X-x) + (pl.Y-y)*(pl.Y-y) + (pl.Z-z)*(pl.Z-z))
 	pl.X, pl.Y, pl.Z = x, y, z
-	pl.Stance = y + 1.62
-	pl.OnGround = true
-	pl.MovementState.X, pl.MovementState.Y, pl.MovementState.Z = x, y, z
-	pl.MovementState.Yaw, pl.MovementState.Pitch = pl.Yaw, pl.Pitch
-	pl.MovementState.PositionAndRotationChanged = true
-	pl.MovementState.UntrackPositionAndRotationIn = 10
 }
 
 func (b *Bot) feet() BlockPos {
@@ -477,17 +443,13 @@ func (b *Bot) lookAt(x, y, z float64) {
 	dx, dy, dz := x-pl.X, y-(pl.Y+1.62), z-pl.Z
 	pl.Yaw = float32(math.Atan2(-dx, dz) * 180 / math.Pi)
 	pl.Pitch = float32(-math.Atan2(dy, math.Hypot(dx, dz)) * 180 / math.Pi)
-	pl.MovementState.Yaw, pl.MovementState.Pitch = pl.Yaw, pl.Pitch
-	pl.MovementState.RotationChanged = true
-	pl.MovementState.UntrackRotationIn = 10
 }
 
 // ---------------------------------------------------------------- the tick
 
 // TickBots runs every server tick on the world goroutine
-func TickBots(w *level.World, tracker *entities.EntityTracker) {
+func TickBots(w World) {
 	m := Bots
-	m.tracker = tracker
 	m.tick++
 	for _, b := range m.bots {
 		if b.pl != nil {
@@ -507,9 +469,11 @@ func TickBots(w *level.World, tracker *entities.EntityTracker) {
 	}
 }
 
-func (m *BotManager) tickBot(w *level.World, b *Bot) {
+func (m *BotManager) tickBot(w World, b *Bot) {
 	pl := b.pl
-	if !w.HasPlayer(pl) { // removed by someone else (a ban, /kill...)
+	w.Refresh(pl)
+	defer w.Sync(pl)
+	if !w.Present(pl) { // removed by someone else (a ban, /kill...)
 		b.pl, b.Spawned = nil, false
 		return
 	}
@@ -518,7 +482,7 @@ func (m *BotManager) tickBot(w *level.World, b *Bot) {
 			b.Death = &BotMark{X: pl.X, Y: pl.Y, Z: pl.Z, Dim: pl.Dimension, Time: time.Now().Unix()}
 			if b.asleep { // (killed in its sleep)
 				b.asleep = false
-				w.RemoveSleeper(pl)
+				w.LeaveBed(pl)
 			}
 			b.Stats.Deaths++
 			why := b.hurtBy
@@ -554,12 +518,12 @@ func (m *BotManager) tickBot(w *level.World, b *Bot) {
 		if b.hurtTick != m.tick { // not hurt by a fall just now: something hit it
 			b.hurtBy = "attacked"
 			if foe := b.nearestFoe(w, 5); foe != nil {
-				b.hurtBy = "killed by a " + foe.GetName()
+				b.hurtBy = "killed by a " + foe.Name
 			}
 			// real time: something hurt it from further off (an arrow): it goes after that, then back to its job
-			by, hitByPlayer := w.Players[pl.LastAttacker]
-			hitByPlayer = hitByPlayer && pl.LastAttackedAt >= w.Tick-2 && by != pl && !by.IsBot && !strings.EqualFold(by.Username, b.Owner)
-			if hitByPlayer && !b.NoDefend && !b.asleep && (b.Task.Kind != "fight" || b.Task.Slot != int(by.GetEntityId())) {
+			by := playerById(w, pl.LastAttacker)
+			hitByPlayer := by != nil && pl.LastAttacked >= w.Tick()-2 && by.EntityId != pl.EntityId && !by.IsBot && !strings.EqualFold(by.Username, b.Owner)
+			if hitByPlayer && !b.NoDefend && !b.asleep && (b.Task.Kind != "fight" || b.Task.Slot != int(by.EntityId)) {
 				b.fightBack(w, by)
 			} else if foe := b.nearestFoe(w, 16); foe != nil && !b.NoDefend && b.Task.Kind != "fight" && !b.asleep {
 				if _, err := b.attackOrder(w, []string{fmt.Sprint(foe.EntityId)}); err == nil {
@@ -581,12 +545,6 @@ func (m *BotManager) tickBot(w *level.World, b *Bot) {
 		b.eatIfHurt(w)
 		b.forgetDeathIfDone()
 		b.loadAround(w)
-	}
-	if ms := &pl.MovementState; ms.VelocityChanged || ms.UntrackVelocityIn > 0 {
-		// knockback only tells clients to push the player; a bot has no client and doesn't move, so other players
-		// would see it slide away for a few seconds and jump back
-		ms.VelocityX, ms.VelocityY, ms.VelocityZ = 0, 0, 0
-		ms.VelocityChanged, ms.UntrackVelocityIn = false, 0
 	}
 	if b.gravity(w) {
 		return
@@ -671,7 +629,7 @@ func (m *BotManager) tickBot(w *level.World, b *Bot) {
 }
 
 // gravity: a bot that has nothing under it falls; true while it does
-func (b *Bot) gravity(w *level.World) bool {
+func (b *Bot) gravity(w World) bool {
 	pl := b.pl
 	if b.stepping || b.asleep {
 		return false
@@ -681,7 +639,7 @@ func (b *Bot) gravity(w *level.World) bool {
 		if b.fall > 0 { // landed
 			if b.fall > 3.5 {
 				b.hurtBy, b.hurtTick = fmt.Sprintf("fell %d blocks", int(math.Round(b.fall))), Bots.tick
-				packethandler.DamagePlayer(w, pl, nil, int16(math.Ceil(b.fall-3)), "gravity")
+				w.Hurt(pl, int16(math.Ceil(b.fall-3)), "gravity")
 			}
 			b.fall = 0
 			b.path = nil
@@ -708,8 +666,7 @@ func (b *Bot) gravity(w *level.World) bool {
 	b.Stats.Walked -= drop // falling isn't walking
 	b.anim = "fall"
 	if ny < -10 {
-		pl.SetHP(0)
-		packethandler.KillPlayer(w, pl)
+		w.Kill(pl)
 	}
 	return true
 }
@@ -734,7 +691,7 @@ func (b *Bot) forgetDeathIfDone() {
 }
 
 // eatIfHurt: low on health, it eats something
-func (b *Bot) eatIfHurt(w *level.World) {
+func (b *Bot) eatIfHurt(w World) {
 	if b.pl.HP > 14 {
 		return
 	}
@@ -763,7 +720,7 @@ func (b *Bot) foodSlot() int {
 }
 
 // eatSlot eats one of the food in slot i, like a player does in Beta: health right away (a stew leaves its bowl)
-func (b *Bot) eatSlot(w *level.World, i int) bool {
+func (b *Bot) eatSlot(w World, i int) bool {
 	pl := b.pl
 	it := pl.Inventory.Items[i]
 	heal, ok := botFood[it.TypeId]
@@ -775,21 +732,20 @@ func (b *Bot) eatSlot(w *level.World, i int) bool {
 	} else {
 		pl.Inventory.RemoveOne(int16(i))
 	}
-	pl.SetHP(min(20, pl.HP+heal))
+	pl.HP = min(20, pl.HP+heal)
 	b.lastHP = pl.HP
-	pl.MovementState.ArmSwing = true
-	packethandler.SendHeldItem(w, pl)
+	w.Swing(pl)
+	w.Sync(pl)
 	b.event("Ate %s (%d/20 HP)", itemName(it.TypeId, it.Metadata), pl.HP)
 	return true
 }
 
 // nearestFoe: the closest monster within r blocks
-func (b *Bot) nearestFoe(w *level.World, r float64) *entities.Mob {
-	var foe *entities.Mob
+func (b *Bot) nearestFoe(w World, r float64) *Mob {
+	var foe *Mob
 	best := r * r
-	for _, e := range w.Entities {
-		m, ok := e.(*entities.Mob)
-		if !ok || m.GetHP() <= 0 || m.Dimension != b.pl.Dimension || !isHostile(m) {
+	for _, m := range w.Mobs(b.pl.Dimension) {
+		if m.HP <= 0 || !isHostile(m) {
 			continue
 		}
 		dx, dy, dz := m.X-b.pl.X, m.Y-b.pl.Y, m.Z-b.pl.Z
@@ -800,7 +756,7 @@ func (b *Bot) nearestFoe(w *level.World, r float64) *entities.Mob {
 	return foe
 }
 
-func isHostile(m *entities.Mob) bool {
+func isHostile(m *Mob) bool {
 	switch m.MobType {
 	case constants.Zombie, constants.Skeleton, constants.Spider, constants.Creeper:
 		return true
@@ -816,7 +772,7 @@ func toolHelps(block byte, it inventory.Item) bool {
 
 // equip takes the item scoring highest in hand (score <= 0: leave the hand as it is), the way a player would:
 // scroll to it on the hotbar, or swap it into the held slot from the rest of the bag. Not when the owner chose.
-func (b *Bot) equip(w *level.World, score func(inventory.Item) float64) {
+func (b *Bot) equip(w World, score func(inventory.Item) float64) {
 	if b.Manual {
 		return
 	}
@@ -840,11 +796,11 @@ func (b *Bot) equip(w *level.World, score func(inventory.Item) float64) {
 	} else {
 		inv[bestSlot], inv[held] = inv[held], inv[bestSlot]
 	}
-	packethandler.SendHeldItem(w, pl)
+	w.Sync(pl)
 }
 
 // Hold puts the item in a slot (9-44) in the bot's hand and stops it from changing tools by itself
-func (b *Bot) Hold(w *level.World, slot int) error {
+func (b *Bot) Hold(w World, slot int) error {
 	pl := b.pl
 	if slot < inventory.MainInventoryStart || slot > inventory.HotbarEnd {
 		return fmt.Errorf("no such slot")
@@ -856,7 +812,7 @@ func (b *Bot) Hold(w *level.World, slot int) error {
 		inv[slot], inv[pl.HotbarSlot] = inv[pl.HotbarSlot], inv[slot]
 	}
 	b.Manual, b.dig = true, nil
-	packethandler.SendHeldItem(w, pl)
+	w.Sync(pl)
 	it := pl.Inventory.Items[pl.HotbarSlot]
 	if it.TypeId == -1 {
 		b.event("Now working bare-handed (auto tools off)")
@@ -867,7 +823,7 @@ func (b *Bot) Hold(w *level.World, slot int) error {
 }
 
 // Swap exchanges two slots of the bag (9-44)
-func (b *Bot) Swap(w *level.World, a, c int) error {
+func (b *Bot) Swap(w World, a, c int) error {
 	if a < inventory.MainInventoryStart || a > inventory.HotbarEnd || c < inventory.MainInventoryStart || c > inventory.HotbarEnd {
 		return fmt.Errorf("no such slot")
 	}
@@ -875,13 +831,13 @@ func (b *Bot) Swap(w *level.World, a, c int) error {
 	inv[a], inv[c] = inv[c], inv[a]
 	if held := int(b.pl.HotbarSlot); a == held || c == held {
 		b.dig = nil
-		packethandler.SendHeldItem(w, b.pl)
+		w.Sync(b.pl)
 	}
 	return nil
 }
 
 // Drop throws a stack out in front of the bot; it leaves it alone for a while so it doesn't pick it straight back up
-func (b *Bot) Drop(w *level.World, slot int) error {
+func (b *Bot) Drop(w World, slot int) error {
 	pl := b.pl
 	if slot < inventory.MainInventoryStart || slot > inventory.HotbarEnd || pl.Inventory.Items[slot].TypeId == -1 {
 		return fmt.Errorf("nothing there")
@@ -890,11 +846,11 @@ func (b *Bot) Drop(w *level.World, slot int) error {
 	pl.Inventory.Items[slot] = inventory.EmptyItem()
 	yaw := float64(pl.Yaw) * math.Pi / 180
 	vx, vz := -math.Sin(yaw)*0.4, math.Cos(yaw)*0.4
-	packethandler.CreateDroppedItem(w, pl.X, pl.Y+1.3, pl.Z, int32(it.TypeId), it.Count, it.Metadata, vx, 0.2, vz, 200, pl.Dimension)
-	pl.MovementState.ArmSwing = true
+	w.Drop(pl, it, vx, vz)
+	w.Swing(pl)
 	if slot == int(pl.HotbarSlot) {
 		b.dig = nil
-		packethandler.SendHeldItem(w, pl)
+		w.Sync(pl)
 	}
 	b.event("Threw out %d %s", it.Count, itemName(it.TypeId, it.Metadata))
 	return nil
@@ -914,8 +870,8 @@ func (b *Bot) bagTotal() int {
 // lies there, like the things it dropped when it died, is back in the world when it gets there, and the map page
 // has the land ahead to show. The two rings next to it load at once; further out, two chunks per call (every second),
 // closest first, so a long walk never makes the server stutter.
-func (b *Bot) loadAround(w *level.World) {
-	cx, cz, dim := level.ChunkOf(b.pl.X), level.ChunkOf(b.pl.Z), b.pl.Dimension
+func (b *Bot) loadAround(w World) {
+	cx, cz, dim := chunkOf(b.pl.X), chunkOf(b.pl.Z), b.pl.Dimension
 	far := 0
 	for r := int32(0); r <= botLoadRadius; r++ {
 		for dx := -r; dx <= r; dx++ {
@@ -929,7 +885,7 @@ func (b *Bot) loadAround(w *level.World) {
 					}
 					far++
 				}
-				w.GetOrCreateChunk(cx+dx, cz+dz, dim)
+				w.LoadChunk(cx+dx, cz+dz, dim)
 			}
 		}
 	}
@@ -939,7 +895,7 @@ const botLoadRadius = 4 // chunks kept loaded around a bot (the map shows 3 out)
 
 // walkFar is walkTo for any distance: far targets are reached in hops of up to 16 blocks (one long path search
 // would give up), trying a few directions when the straight way is blocked
-func (b *Bot) walkFar(w *level.World, goal func(BlockPos) bool, target BlockPos) int {
+func (b *Bot) walkFar(w World, goal func(BlockPos) bool, target BlockPos) int {
 	f := b.feet()
 	dx, dz := float64(target.X-f.X), float64(target.Z-f.Z)
 	if b.hop == nil && math.Hypot(dx, dz) <= 20 {
@@ -982,7 +938,7 @@ const botCollectRange = 48 // how far around itself it looks for things to pick 
 
 // doCollect walks to the items lying around and picks them up: within botCollectRange blocks, and where it last
 // died (up to 160 blocks away), then clears the death mark
-func (b *Bot) doCollect(w *level.World) {
+func (b *Bot) doCollect(w World) {
 	pl := b.pl
 	finish := func(why string) {
 		if n := b.bagTotal() - b.collected; n > 0 {
@@ -1001,13 +957,9 @@ func (b *Bot) doCollect(w *level.World) {
 		death = nil
 	}
 	nearDeath := func(x, z float64) bool { return death != nil && math.Hypot(x-death.X, z-death.Z) <= 8 }
-	var best *entities.DroppedItem
+	var best *Item
 	bestD := math.MaxFloat64
-	for _, e := range w.Entities {
-		d, ok := e.(*entities.DroppedItem)
-		if !ok || d.Dead || d.CollectorId != -1 || d.Dim != pl.Dimension {
-			continue
-		}
+	for _, d := range w.Items(pl.Dimension) {
 		p := BlockPos{int32(math.Floor(d.X)), int32(math.Floor(d.Y + 0.01)), int32(math.Floor(d.Z))}
 		dx, dy, dz := d.X-pl.X, d.Y-pl.Y, d.Z-pl.Z
 		if b.failed[p] >= 4 || !(math.Abs(dx) <= botCollectRange && math.Abs(dz) <= botCollectRange && math.Abs(dy) <= 16 || nearDeath(d.X, d.Z)) {
@@ -1042,7 +994,7 @@ func (b *Bot) doCollect(w *level.World) {
 		return
 	}
 	p := BlockPos{int32(math.Floor(best.X)), int32(math.Floor(best.Y + 0.01)), int32(math.Floor(best.Z))}
-	b.status = "Picking up " + itemName(int16(best.ItemId), best.Metadata)
+	b.status = "Picking up " + itemName(best.Item.TypeId, best.Item.Metadata)
 	switch b.walkFar(w, func(f BlockPos) bool { return abs32(f.X-p.X)+abs32(f.Z-p.Z) <= 1 && abs32(f.Y-p.Y) <= 1 }, p) {
 	case navArrived:
 		if best.PickupDelay <= 0 { // it can be picked up now: if that doesn't happen after a few tries, it's out of reach
@@ -1065,7 +1017,7 @@ func (b *Bot) invFull() bool {
 	return true
 }
 
-func (b *Bot) doMine(w *level.World) {
+func (b *Bot) doMine(w World) {
 	t := &b.Task
 	name := blockName(t.Block)
 	if t.Done >= t.Want {
@@ -1161,14 +1113,14 @@ func (b *Bot) doMine(w *level.World) {
 
 // canHarvest: something in the bag (or a bare hand) gets drops out of the block; in manual mode, what it holds
 func (b *Bot) canHarvest(block byte) bool {
-	if packethandler.CanHarvest(block, inventory.EmptyItem()) {
+	if canHarvest(block, inventory.EmptyItem()) {
 		return true
 	}
 	if b.Manual {
-		return packethandler.CanHarvest(block, b.pl.Inventory.Items[b.pl.HotbarSlot])
+		return canHarvest(block, b.pl.Inventory.Items[b.pl.HotbarSlot])
 	}
 	for i := inventory.MainInventoryStart; i <= inventory.HotbarEnd; i++ {
-		if it := b.pl.Inventory.Items[i]; it.TypeId != -1 && packethandler.CanHarvest(block, it) {
+		if it := b.pl.Inventory.Items[i]; it.TypeId != -1 && canHarvest(block, it) {
 			return true
 		}
 	}
@@ -1179,7 +1131,7 @@ const botScanR, botScanDown, botScanUp, botNearbyCap = 16, 16, 8, 99
 
 // Nearby lists what the bot could be sent to mine: the blocks pickTarget would consider, in the same box. It's
 // looked at again every 5 seconds, or sooner when the bot has moved.
-func (b *Bot) Nearby(w *level.World, fresh bool) []BotNearby {
+func (b *Bot) Nearby(w World, fresh bool) []BotNearby {
 	if b.pl == nil {
 		return nil
 	}
@@ -1229,7 +1181,7 @@ func (b *Bot) Nearby(w *level.World, fresh bool) []BotNearby {
 }
 
 // pickTarget finds the closest block of the task's kind the bot can get to
-func (b *Bot) pickTarget(w *level.World) bool {
+func (b *Bot) pickTarget(w World) bool {
 	pl := b.pl
 	dim := pl.Dimension
 	f := b.feet()
@@ -1270,7 +1222,7 @@ func (b *Bot) pickTarget(w *level.World) bool {
 }
 
 // digAt works on one block; true once it's gone (or can't be broken)
-func (b *Bot) digAt(w *level.World, p BlockPos) bool {
+func (b *Bot) digAt(w World, p BlockPos) bool {
 	pl := b.pl
 	dim := pl.Dimension
 	blk := w.GetBlock(p.X, byte(p.Y), p.Z, dim)
@@ -1287,18 +1239,19 @@ func (b *Bot) digAt(w *level.World, p BlockPos) bool {
 			return s
 		})
 		b.dig = &botDig{Pos: p, Block: blk.TypeId, Need: digTicks(blk.TypeId, pl.Inventory.Items[pl.HotbarSlot])}
+		w.StartDig(pl, p.X, p.Y, p.Z)
 	}
 	b.lookAt(float64(p.X)+0.5, float64(p.Y)+0.5, float64(p.Z)+0.5)
 	b.anim = "mine"
 	if b.dig.Progress%5 == 0 {
-		pl.MovementState.ArmSwing = true
+		w.Swing(pl)
 	}
 	b.dig.Progress++
 	if b.dig.Progress < b.dig.Need {
 		return false
 	}
 	b.dig = nil
-	packethandler.Dig(w, pl, packets.MineBlockPacket{Status: 2, X: p.X, Y: byte(p.Y), Z: p.Z, Face: 1})
+	w.Dig(pl, p.X, p.Y, p.Z)
 	if after := w.GetBlock(p.X, byte(p.Y), p.Z, dim); after.TypeId == blk.TypeId {
 		b.failed[p] += 10 // claimed or out of reach: leave it alone
 		return true
@@ -1314,7 +1267,7 @@ func (b *Bot) digAt(w *level.World, p BlockPos) bool {
 }
 
 // lookForOres queues ores the bot can now see right next to it
-func (b *Bot) lookForOres(w *level.World) {
+func (b *Bot) lookForOres(w World) {
 	if b.Task.Kind != "mine" {
 		return
 	}
@@ -1342,7 +1295,7 @@ func (b *Bot) lookForOres(w *level.World) {
 
 // ---------------------------------------------------------------- going home
 
-func (b *Bot) doDeposit(w *level.World) {
+func (b *Bot) doDeposit(w World) {
 	if b.Home == nil {
 		b.event("No home chest set")
 		b.setTask(BotTask{})
@@ -1370,7 +1323,7 @@ func (b *Bot) doDeposit(w *level.World) {
 		return
 	}
 	b.lookAt(float64(home.X)+0.5, float64(home.Y)+0.5, float64(home.Z)+0.5)
-	b.pl.MovementState.ArmSwing = true
+	w.Swing(b.pl)
 	moved := map[string]int{}
 	inv := b.pl.Inventory.Items
 	one := b.Task.Slot // >0: just that bag slot (Store), anything in it
@@ -1401,7 +1354,6 @@ func (b *Bot) doDeposit(w *level.World) {
 		sort.Strings(parts)
 		b.event("Put away %s", strings.Join(parts, ", "))
 		w.MarkChestChanged(chest, b.HomeDim)
-		packethandler.SendChestContents(w, nil, chest)
 	}
 	resume := b.resume
 	if b.homeOpen(w) && one == 0 {
@@ -1420,7 +1372,7 @@ func (b *Bot) doDeposit(w *level.World) {
 
 // homeOpen: it may take things out of its home chest: anywhere but in someone else's claim (where the owner
 // couldn't open it either; a claim may come after the home was set)
-func (b *Bot) homeOpen(w *level.World) bool {
+func (b *Bot) homeOpen(w World) bool {
 	if b.Home == nil {
 		return false
 	}
@@ -1428,7 +1380,7 @@ func (b *Bot) homeOpen(w *level.World) bool {
 	return !claimed || owner == b.Owner
 }
 
-func (b *Bot) homeChest(w *level.World) *inventory.Chest {
+func (b *Bot) homeChest(w World) *inventory.Chest {
 	if b.pl == nil || b.Home == nil || b.HomeDim != b.pl.Dimension {
 		return nil
 	}
@@ -1451,7 +1403,7 @@ func (b *Bot) homeChest(w *level.World) *inventory.Chest {
 func bestToolSlot(c *inventory.Chest, block byte) int {
 	best, bestTicks := -1, math.MaxInt32
 	for i, it := range c.Items {
-		if it.TypeId == -1 || !toolHelps(block, it) || !packethandler.CanHarvest(block, it) {
+		if it.TypeId == -1 || !toolHelps(block, it) || !canHarvest(block, it) {
 			continue
 		}
 		if t := digTicks(block, it); t < bestTicks {
@@ -1462,7 +1414,7 @@ func bestToolSlot(c *inventory.Chest, block byte) int {
 }
 
 // take moves a chest stack (as much as fits) into the bag; returns what moved, and the bag slot it went to
-func (b *Bot) take(w *level.World, c *inventory.Chest, slot int) (string, int) {
+func (b *Bot) take(w World, c *inventory.Chest, slot int) (string, int) {
 	if slot < 0 || slot >= len(c.Items) || c.Items[slot].TypeId == -1 {
 		return "", -1
 	}
@@ -1478,8 +1430,7 @@ func (b *Bot) take(w *level.World, c *inventory.Chest, slot int) (string, int) {
 		c.Items[slot] = it
 	}
 	w.MarkChestChanged(c, b.HomeDim)
-	packethandler.SendChestContents(w, nil, c)
-	b.pl.MovementState.ArmSwing = true
+	w.Swing(b.pl)
 	to := -1
 	if len(touched) > 0 {
 		to = int(touched[len(touched)-1])
@@ -1489,7 +1440,7 @@ func (b *Bot) take(w *level.World, c *inventory.Chest, slot int) (string, int) {
 
 // restock, at the home chest: a tool for the job it's going back to (when it has none that works), and food when
 // it's hurt and has none
-func (b *Bot) restock(w *level.World, c *inventory.Chest, job *BotTask) {
+func (b *Bot) restock(w World, c *inventory.Chest, job *BotTask) {
 	if job != nil && job.Kind == "mine" && !b.canHarvest(job.Block) {
 		if what, to := b.take(w, c, bestToolSlot(c, job.Block)); what != "" {
 			b.event("Took %s from the chest", what)
@@ -1519,7 +1470,7 @@ func (b *Bot) restock(w *level.World, c *inventory.Chest, job *BotTask) {
 
 // doFetch walks home, takes what it was sent for (fetch: a chest slot; restock: a tool for its job) and goes back
 // to what it was doing
-func (b *Bot) doFetch(w *level.World) {
+func (b *Bot) doFetch(w World) {
 	if b.Home == nil || !b.homeOpen(w) {
 		b.event("It may not take things from a chest in someone else's claim")
 		b.setTask(BotTask{})
@@ -1608,7 +1559,7 @@ type botFile struct {
 	Off  bool            `json:"off,omitempty"` // an admin switched bots off (/bots off)
 }
 
-func (m *BotManager) file(w *level.World) string { return filepath.Join(w.WorldDir, "bots.json") }
+func (m *BotManager) file(w World) string { return filepath.Join(w.DataDir(), "bots.json") }
 
 func (m *BotManager) snapshot() []byte {
 	for _, b := range m.bots {
@@ -1659,19 +1610,19 @@ func (m *BotManager) write(path string, data []byte) {
 }
 
 // Save writes bots.json in the background (call on the world goroutine)
-func (m *BotManager) Save(w *level.World) {
+func (m *BotManager) Save(w World) {
 	data, path := m.snapshot(), m.file(w)
 	go m.write(path, data)
 }
 
 // SaveSync writes bots.json now (call on the world goroutine, e.g. on shutdown)
-func (m *BotManager) SaveSync(w *level.World) { m.write(m.file(w), m.snapshot()) }
+func (m *BotManager) SaveSync(w World) { m.write(m.file(w), m.snapshot()) }
 
 // Load reads bots.json and puts back the bots that were out when the server stopped
 // botWorld: the world the bots are in (set on load), for the few places that need it without being handed it
-var botWorld *level.World
+var botWorld World
 
-func (m *BotManager) Load(w *level.World) {
+func (m *BotManager) Load(w World) {
 	botWorld = w
 	raw, err := os.ReadFile(m.file(w))
 	if err != nil {

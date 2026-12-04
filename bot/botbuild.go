@@ -7,14 +7,11 @@ package bot
 
 import (
 	"fmt"
-	"github.com/leNicDev/retromc/packethandler"
 	"math"
 	"sort"
 	"strings"
 
 	"github.com/leNicDev/retromc/inventory"
-	"github.com/leNicDev/retromc/level"
-	"github.com/leNicDev/retromc/packet/packets"
 )
 
 type PlanBlock struct {
@@ -60,7 +57,7 @@ func interactive(b byte) bool {
 }
 
 // SetPlan replaces the bot's plan (from the page)
-func (b *Bot) SetPlan(w *level.World, blocks []PlanBlock) error {
+func (b *Bot) SetPlan(w World, blocks []PlanBlock) error {
 	if len(blocks) > botPlanMax {
 		return fmt.Errorf("a plan can have at most %d blocks", botPlanMax)
 	}
@@ -83,7 +80,7 @@ func (b *Bot) SetPlan(w *level.World, blocks []PlanBlock) error {
 }
 
 // planLeft: the plan's blocks that aren't there yet
-func (b *Bot) planLeft(w *level.World) []PlanBlock {
+func (b *Bot) planLeft(w World) []PlanBlock {
 	var left []PlanBlock
 	for _, p := range b.Plan {
 		if w.IsLoaded(p.X, p.Z, b.PlanDim) {
@@ -98,7 +95,7 @@ func (b *Bot) planLeft(w *level.World) []PlanBlock {
 }
 
 // placeBlock puts a block from the bag at t, clicking a plain block next to it, like a player would
-func (b *Bot) placeBlock(w *level.World, t BlockPos, id int16, meta uint16) bool {
+func (b *Bot) placeBlock(w World, t BlockPos, id int16, meta uint16) bool {
 	pl := b.pl
 	dim := pl.Dimension
 	if !replaceable(blockAt(w, t, dim).TypeId) {
@@ -145,12 +142,10 @@ func (b *Bot) placeBlock(w *level.World, t BlockPos, id int16, meta uint16) bool
 	} else {
 		inv[slot], inv[pl.HotbarSlot] = inv[pl.HotbarSlot], inv[slot]
 	}
-	packethandler.SendHeldItem(w, pl)
-	held := inv[pl.HotbarSlot]
+	w.Sync(pl)
 	b.lookAt(float64(t.X)+0.5, float64(t.Y)+0.5, float64(t.Z)+0.5)
-	pl.MovementState.ArmSwing = true
-	packethandler.Place(w, pl, packets.PlaceBlockPacket{X: against.X, Y: byte(against.Y), Z: against.Z, Face: face,
-		ItemId: held.TypeId, Amount: held.Count, Damage: int16(held.Metadata)})
+	w.Swing(pl)
+	w.Place(pl, against.X, against.Y, against.Z, face)
 	return sameBlock(blockAt(w, t, dim).TypeId, byte(id))
 }
 
@@ -164,7 +159,7 @@ func canReachToPlace(feet, t BlockPos) bool {
 }
 
 // hasSupport: something next to t to place it against
-func hasSupport(w *level.World, t BlockPos, dim int32) bool {
+func hasSupport(w World, t BlockPos, dim int32) bool {
 	for _, d := range sixSides {
 		nb := blockAt(w, t.add(d[0], d[1], d[2]), dim)
 		if nb.TypeId != 0 && !nb.IsFluid() && !replaceable(nb.TypeId) && !interactive(nb.TypeId) && !passableBlock(nb) {
@@ -175,7 +170,7 @@ func hasSupport(w *level.World, t BlockPos, dim int32) bool {
 }
 
 // Build: start building the plan
-func (b *Bot) Build(w *level.World) (string, error) {
+func (b *Bot) Build(w World) (string, error) {
 	if len(b.Plan) == 0 {
 		return "", fmt.Errorf("draw something to build first (Build on the map)")
 	}
@@ -227,7 +222,7 @@ func formatNeeds(n map[int16]int) string {
 }
 
 // doBuild places one block at a time: lowest layer first, nearest first, from what's in the bag
-func (b *Bot) doBuild(w *level.World) {
+func (b *Bot) doBuild(w World) {
 	dim := b.pl.Dimension
 	left := b.planLeft(w)
 	stop := func(why string) {
@@ -340,7 +335,7 @@ type BuildView struct {
 	Remove int           `json:"remove"` // blocks still to take away
 }
 
-func (b *Bot) buildView(w *level.World) BuildView {
+func (b *Bot) buildView(w World) BuildView {
 	v := BuildView{Ver: b.planVer, Total: len(b.Plan), Needs: []BotItemView{}}
 	if b.pl == nil || b.PlanDim != b.pl.Dimension {
 		return v
@@ -386,7 +381,7 @@ var botClearable = map[byte]bool{6: true, 18: true, 31: true, 32: true, 37: true
 
 // mayRemove: why the bot may not remove the block at p ("" = it may). Natural blocks and blocks it built itself
 // only, so the page can't be used to take apart other people's builds.
-func (b *Bot) mayRemove(w *level.World, p BlockPos) string {
+func (b *Bot) mayRemove(w World, p BlockPos) string {
 	dim := b.pl.Dimension
 	blk := blockAt(w, p, dim)
 	switch {
@@ -442,7 +437,7 @@ func (b *Bot) pillarBlock() int16 {
 func (b *Bot) pathOpts() pathOpts { return pathOpts{keep: b.keep, pillar: b.pillarBlock() != 0} }
 
 // containerEmpty: nothing would spill out of the block at p (true for anything that isn't a chest or furnace)
-func containerEmpty(w *level.World, p BlockPos, dim int32) bool {
+func containerEmpty(w World, p BlockPos, dim int32) bool {
 	var items []inventory.Item
 	if c := w.GetChest(p.X, p.Y, p.Z, dim); c != nil {
 		items = c.Items
@@ -458,7 +453,7 @@ func containerEmpty(w *level.World, p BlockPos, dim int32) bool {
 }
 
 // reachToDig: standing at feet, the bot can mine t (close enough, not where it stands, and not its own floor over a drop)
-func reachToDig(w *level.World, feet, t BlockPos, dim int32) bool {
+func reachToDig(w World, feet, t BlockPos, dim int32) bool {
 	if t == feet || t == feet.add(0, 1, 0) {
 		return false
 	}
@@ -469,15 +464,15 @@ func reachToDig(w *level.World, feet, t BlockPos, dim int32) bool {
 }
 
 // removeAt works on removing the block at t; true once it's gone
-func (b *Bot) removeAt(w *level.World, t BlockPos) bool {
+func (b *Bot) removeAt(w World, t BlockPos) bool {
 	blk := blockAt(w, t, b.pl.Dimension)
 	if blk.TypeId == 0 {
 		return true
 	}
 	if passableBlock(blk) { // a flower, snow...: one hit
 		b.lookAt(float64(t.X)+0.5, float64(t.Y)+0.5, float64(t.Z)+0.5)
-		packethandler.Dig(w, b.pl, packets.MineBlockPacket{Status: 0, X: t.X, Y: byte(t.Y), Z: t.Z, Face: 1})
-		packethandler.Dig(w, b.pl, packets.MineBlockPacket{Status: 2, X: t.X, Y: byte(t.Y), Z: t.Z, Face: 1})
+		w.StartDig(b.pl, t.X, t.Y, t.Z)
+		w.Dig(b.pl, t.X, t.Y, t.Z)
 		delete(b.builtSet(), t)
 		return true
 	}
@@ -489,7 +484,7 @@ func (b *Bot) removeAt(w *level.World, t BlockPos) bool {
 }
 
 // Dig: the order to mine one particular block
-func (b *Bot) Dig(w *level.World, t BlockPos) (string, error) {
+func (b *Bot) Dig(w World, t BlockPos) (string, error) {
 	if why := b.mayRemove(w, t); why != "" {
 		if !exposed(w, t, b.pl.Dimension) { // (no hints about what's inside the rock)
 			return "", fmt.Errorf("it can't mine that one")
@@ -510,7 +505,7 @@ func (b *Bot) Dig(w *level.World, t BlockPos) (string, error) {
 }
 
 // doDig: the task part of mining one block
-func (b *Bot) doDig(w *level.World) {
+func (b *Bot) doDig(w World) {
 	t := b.Task.Goal
 	finish := func() {
 		resume := b.resume
@@ -561,7 +556,7 @@ func (b *Bot) doDig(w *level.World) {
 
 // seenName: what the block at t is, if it can be seen (touches air); inside the rock it's just "block", so
 // digging orders can't be used as an x-ray
-func (b *Bot) seenName(w *level.World, t BlockPos) string {
+func (b *Bot) seenName(w World, t BlockPos) string {
 	if !exposed(w, t, b.pl.Dimension) {
 		return "block"
 	}
@@ -569,7 +564,7 @@ func (b *Bot) seenName(w *level.World, t BlockPos) string {
 }
 
 // Place: the order to put the block it holds at t (one block, without a plan)
-func (b *Bot) Place(w *level.World, t BlockPos) (string, error) {
+func (b *Bot) Place(w World, t BlockPos) (string, error) {
 	held := b.pl.Inventory.Items[b.pl.HotbarSlot]
 	if held.TypeId <= 0 || held.TypeId > 255 || !buildable(byte(held.TypeId)) {
 		return "", fmt.Errorf("it isn't holding a block it can put down")
@@ -598,7 +593,7 @@ func (b *Bot) Place(w *level.World, t BlockPos) (string, error) {
 }
 
 // doPlace: the task part of placing one block
-func (b *Bot) doPlace(w *level.World) {
+func (b *Bot) doPlace(w World) {
 	t, id, dim := b.Task.Goal, int16(b.Task.Block), b.pl.Dimension
 	name := itemName(id, uint16(b.Task.Want))
 	finish := func(why string, args ...any) {
@@ -640,7 +635,7 @@ func (b *Bot) doPlace(w *level.World) {
 // ---------------------------------------------------------------- doors and beds by hand
 
 // UseDoor: the order to open or close the wooden door at t
-func (b *Bot) UseDoor(w *level.World, t BlockPos) (string, error) {
+func (b *Bot) UseDoor(w World, t BlockPos) (string, error) {
 	if blockAt(w, t, b.pl.Dimension).TypeId != 64 {
 		return "", fmt.Errorf("that's not a wooden door (iron doors need redstone)")
 	}
@@ -652,7 +647,7 @@ func (b *Bot) UseDoor(w *level.World, t BlockPos) (string, error) {
 	return "Going to the door", nil
 }
 
-func (b *Bot) doDoor(w *level.World) {
+func (b *Bot) doDoor(w World) {
 	t, dim := b.Task.Goal, b.pl.Dimension
 	finish := func() {
 		resume := b.resume
@@ -675,8 +670,8 @@ func (b *Bot) doDoor(w *level.World) {
 		return
 	}
 	b.lookAt(float64(t.X)+0.5, float64(t.Y)+0.5, float64(t.Z)+0.5)
-	b.pl.MovementState.ArmSwing = true
-	packethandler.UseDoor(w, b.pl, t.X, t.Y, t.Z, dim)
+	w.Swing(b.pl)
+	w.UseDoor(b.pl, t.X, t.Y, t.Z)
 	if doorOpen(w, t, dim) {
 		b.event("Opened the door")
 	} else {
@@ -687,7 +682,7 @@ func (b *Bot) doDoor(w *level.World) {
 }
 
 // Sleep: the order to go to bed at night: the bed at t, or the nearest one within 32 blocks
-func (b *Bot) Sleep(w *level.World, t *BlockPos) (string, error) {
+func (b *Bot) Sleep(w World, t *BlockPos) (string, error) {
 	dim := b.pl.Dimension
 	if !w.IsNight() {
 		return "", fmt.Errorf("it can only sleep at night")
@@ -721,7 +716,7 @@ func (b *Bot) Sleep(w *level.World, t *BlockPos) (string, error) {
 }
 
 // doSleep walks to the bed and lies down; in the morning (or if something attacks it) it gets up again
-func (b *Bot) doSleep(w *level.World) {
+func (b *Bot) doSleep(w World) {
 	t, dim, pl := b.Task.Goal, b.pl.Dimension, b.pl
 	if b.asleep {
 		inFight := b.inReach(w, false) != nil // a monster at the bed: it gets up
@@ -755,27 +750,25 @@ func (b *Bot) doSleep(w *level.World) {
 		}
 		return
 	}
-	blk := blockAt(w, t, dim)
-	if !packethandler.UseBed(w, pl, &blk, packets.PlaceBlockPacket{X: t.X, Y: byte(t.Y), Z: t.Z, Face: 1}) {
+	bed, ok := w.UseBed(pl, t.X, t.Y, t.Z)
+	if !ok {
 		b.event("Couldn't lie down")
 		b.setTask(BotTask{})
 		return
 	}
 	b.asleep, b.awakeAt = true, b.feet()
-	b.place(float64(pl.BedX)+0.5, float64(pl.BedY)+0.5625, float64(pl.BedZ)+0.5) // (lying on it)
-	bed := BlockPos{pl.BedX, int32(pl.BedY), pl.BedZ}
+	b.place(float64(bed.X)+0.5, float64(bed.Y)+0.5625, float64(bed.Z)+0.5) // (lying on it)
 	b.BedSpawn = &bed
 	b.event("Went to bed: it'll come back here when it dies")
 }
 
 // wakeUp: out of bed, back where it stood
-func (b *Bot) wakeUp(w *level.World) {
+func (b *Bot) wakeUp(w World) {
 	if !b.asleep {
 		return
 	}
 	b.asleep = false
-	w.RemoveSleeper(b.pl)
-	b.pl.MovementState.GotUp = true
+	w.LeaveBed(b.pl)
 	f := b.awakeAt
 	if !standable(w, f, b.pl.Dimension) {
 		if g, ok := groundAt(w, f.X, f.Z, f.Y, b.pl.Dimension); ok {
@@ -792,7 +785,7 @@ const botAreaMax = 4096 // blocks in one area
 // MineArea: dig out the box between two corners. The order is a lawnmower sweep (boustrophedon): the top layer
 // first, so nothing falls into what it dug and it always stands on the layer it works on; in a layer row by row
 // along the longer side, every other row the other way round, so the next block is always next to the last one.
-func (b *Bot) MineArea(w *level.World, a, c BlockPos) (string, error) {
+func (b *Bot) MineArea(w World, a, c BlockPos) (string, error) {
 	lo := BlockPos{min(a.X, c.X), max(1, min(a.Y, c.Y)), min(a.Z, c.Z)}
 	hi := BlockPos{max(a.X, c.X), min(126, max(a.Y, c.Y)), max(a.Z, c.Z)}
 	sx, sy, sz := int(hi.X-lo.X+1), int(hi.Y-lo.Y+1), int(hi.Z-lo.Z+1)
@@ -844,7 +837,7 @@ func (b *Bot) MineArea(w *level.World, a, c BlockPos) (string, error) {
 }
 
 // doArea works through the area in its order; Slot is how far it got, Done what it mined
-func (b *Bot) doArea(w *level.World) {
+func (b *Bot) doArea(w World) {
 	t, dim := &b.Task, b.pl.Dimension
 	finish := func() {
 		left := 0

@@ -1,8 +1,9 @@
-package bot
+package retromc
 
 import (
 	"encoding/json"
 	"fmt"
+	"github.com/esora512/mc_bot_control/bot"
 	"os"
 	"testing"
 	"time"
@@ -15,7 +16,7 @@ import (
 	"github.com/leNicDev/retromc/packethandler"
 )
 
-func harnessWorld(t *testing.T) (*level.World, *entities.EntityTracker) {
+func harnessWorld(t *testing.T) (*World, *entities.EntityTracker) {
 	dir := os.Getenv("HARNESS_DIR")
 	if dir == "" {
 		dir = t.TempDir()
@@ -70,12 +71,13 @@ func harnessWorld(t *testing.T) (*level.World, *entities.EntityTracker) {
 
 	world.PrepareNetherSpawn()
 	tracker := entities.NewEntityTracker()
-	runHarness(world, tracker)
-	return world, tracker
+	ww := Wrap(world)
+	runHarness(ww, tracker)
+	return ww, tracker
 }
 
 // runHarness: retromc's tick loop (server.go Run), without chunk unloading, and the bots' tick as the addon's
-func runHarness(w *level.World, tracker *entities.EntityTracker) {
+func runHarness(w *World, tracker *entities.EntityTracker) {
 	go w.RunCommands()
 	go func() {
 		ticker := time.NewTicker(50 * time.Millisecond)
@@ -87,20 +89,21 @@ func runHarness(w *level.World, tracker *entities.EntityTracker) {
 					w.TickPlayers()
 				} else {
 					for range w.Speed {
-						w.AdvanceTick(w.Tick+1, tracker)
+						w.AdvanceTick(w.World.Tick+1, tracker)
 					}
 				}
-				TickBots(w, tracker)
-				tracker.Manage(w)
+				w.tracker = tracker
+				bot.TickBots(w)
+				tracker.Manage(w.World)
 				w.FlushBlockQueue()
 				w.FlushLight()
-				packethandler.FlushPendingChunks(w)
+				packethandler.FlushPendingChunks(w.World)
 			})
 		}
 	}()
 }
 
-func on[T any](w *level.World, f func() T) T { v, _ := onWorld(w, f); return v }
+func on[T any](w *World, f func() T) T { v, _ := bot.OnWorld(w, f); return v }
 
 func TestBotHarness(t *testing.T) {
 	if os.Getenv("HARNESS") == "" {
@@ -109,29 +112,29 @@ func TestBotHarness(t *testing.T) {
 	world, _ := harnessWorld(t)
 	_ = packets.KeepAlivePacket{}
 	token := on(world, func() string {
-		b := Bots.Get("tester")
-		if err := Bots.Spawn(world, b, "1.2.3.4"); err != nil {
+		b := bot.Bots.Get("tester")
+		if err := bot.Bots.Spawn(world, b, "1.2.3.4"); err != nil {
 			t.Fatal(err)
 		}
 		if os.Getenv("HARNESS_KIT") != "" {
-			b2 := Bots.Get("tester")
+			b2 := bot.Bots.Get("tester")
 			_ = b2
 		}
-		return Bots.NewSession("tester")
+		return bot.Bots.NewSession("tester")
 	})
 	fmt.Println("TOKEN", token)
 	if os.Getenv("HARNESS_KIT") != "" {
 		on(world, func() bool {
-			b := Bots.BySession(token)
-			GiveBotForTest(b, 274, 1)
-			GiveBotForTest(b, 273, 1)
-			GiveBotForTest(b, 320, 8)
+			b := bot.Bots.BySession(token)
+			bot.GiveBotForTest(b, 274, 1)
+			bot.GiveBotForTest(b, 273, 1)
+			bot.GiveBotForTest(b, 320, 8)
 			return true
 		})
 	}
 	if os.Getenv("HARNESS_CHEST") != "" {
 		fmt.Println("CHEST", on(world, func() string {
-			b := Bots.BySession(token)
+			b := bot.Bots.BySession(token)
 			v := b.View(world)
 			x, z := int32(v.X)+3, int32(v.Z)+1
 			y := int32(v.Y)
@@ -154,7 +157,7 @@ func TestBotHarness(t *testing.T) {
 			c.Items[2] = inventory.NewItem(297, 12, 0)
 			c.Items[3] = inventory.NewItem(3, 64, 0)
 			c.Items[9] = inventory.NewItem(4, 40, 0)
-			m, err := BotCommand(world, b, "sethome", []string{fmt.Sprint(x), fmt.Sprint(y), fmt.Sprint(z)}, "1.2.3.4")
+			m, err := bot.BotCommand(world, b, "sethome", []string{fmt.Sprint(x), fmt.Sprint(y), fmt.Sprint(z)}, "1.2.3.4")
 			return fmt.Sprint(m, err)
 		}))
 	}
@@ -164,10 +167,10 @@ func TestBotHarness(t *testing.T) {
 		go func() {
 			time.Sleep(8 * time.Second)
 			on(world, func() bool {
-				b := Bots.BySession(token)
+				b := bot.Bots.BySession(token)
 				v := b.View(world)
 				if os.Getenv("HARNESS_SWORD") != "" {
-					GiveBotForTest(b, 267, 1)
+					bot.GiveBotForTest(b, 267, 1)
 				}
 				for i := 0; i < k; i++ {
 					world.SpawnMobType(constants.Zombie, int32(v.X)+2+int32(i), int32(v.Y)+1, int32(v.Z)+2, 0, int32(-1))
@@ -184,7 +187,7 @@ func TestBotHarness(t *testing.T) {
 	}
 	if os.Getenv("HARNESS_TORCHES") != "" {
 		on(world, func() bool {
-			v := Bots.BySession(token).View(world)
+			v := bot.Bots.BySession(token).View(world)
 			for _, d := range [][2]int32{{4, 3}, {-5, 2}, {2, -6}, {-3, -4}, {8, -1}} {
 				x, z := int32(v.X)+d[0], int32(v.Z)+d[1]
 				y := int32(110)
@@ -199,12 +202,12 @@ func TestBotHarness(t *testing.T) {
 	if os.Getenv("HARNESS_HOLE") != "" {
 		time.Sleep(4 * time.Second) // let it land
 		fmt.Println("HOLE", on(world, func() string {
-			b := Bots.BySession(token)
+			b := bot.Bots.BySession(token)
 			for _, it := range [][2]int16{{3, 64}, {4, 40}, {58, 1}, {61, 1}, {54, 2}, {50, 16}, {274, 1}, {263, 4}, {15, 6}} {
-				GiveBotForTest(b, it[0], byte(it[1]))
+				bot.GiveBotForTest(b, it[0], byte(it[1]))
 			}
-			GiveBotMetaForTest(b, 35, 8, 14)
-			x, y, z := BotFeetForTest(b)
+			bot.GiveBotMetaForTest(b, 35, 8, 14)
+			x, y, z := bot.BotFeetForTest(b)
 			for xx := x - 8; xx <= x+8; xx++ { // flat ground first, nothing overhead
 				for zz := z - 8; zz <= z+8; zz++ {
 					for yy := y - 6; yy < y+12; yy++ {
@@ -236,8 +239,8 @@ func TestBotHarness(t *testing.T) {
 	var args []string
 	json.Unmarshal([]byte(`["`+job[:len(job)-len(" 20")]+`","20"]`), &args)
 	msg := on(world, func() string {
-		b := Bots.BySession(token)
-		m, err := BotCommand(world, b, "mine", args, "1.2.3.4")
+		b := bot.Bots.BySession(token)
+		m, err := bot.BotCommand(world, b, "mine", args, "1.2.3.4")
 		if err != nil {
 			return "ERR " + err.Error()
 		}
@@ -245,7 +248,7 @@ func TestBotHarness(t *testing.T) {
 	})
 	fmt.Println("CMD", msg)
 	if addr := os.Getenv("HARNESS_WEB"); addr != "" {
-		startBotWeb(world, addr)
+		bot.StartWeb(world, addr)
 	}
 	secs := 60
 	if os.Getenv("HARNESS_SECS") != "" {
@@ -254,13 +257,13 @@ func TestBotHarness(t *testing.T) {
 	for i := 0; i < secs; i += 5 {
 		time.Sleep(5 * time.Second)
 		line := on(world, func() string {
-			v := Bots.BySession(token).View(world)
+			v := bot.Bots.BySession(token).View(world)
 			return fmt.Sprintf("t=%d pos=%.1f %.1f %.1f hp=%d status=%q anim=%s task=%+v items=%d path=%d", i+5, v.X, v.Y, v.Z, v.HP, v.Status, v.Anim, v.Task, len(v.Items), len(v.Path))
 		})
 		fmt.Println(line)
 	}
 	out := on(world, func() string {
-		v := Bots.BySession(token).View(world)
+		v := bot.Bots.BySession(token).View(world)
 		j, _ := json.MarshalIndent(map[string]any{"stats": v.Stats, "log": v.Log, "items": v.Items}, "", " ")
 		return string(j)
 	})
@@ -272,11 +275,19 @@ func TestBotReload(t *testing.T) {
 		t.Skip()
 	}
 	world, _ := harnessWorld(t)
-	on(world, func() bool { Bots.Load(world); return true })
+	on(world, func() bool { bot.Bots.Load(world); return true })
 	time.Sleep(3 * time.Second)
 	fmt.Println(on(world, func() string {
-		b := Bots.Get("tester")
+		b := bot.Bots.Get("tester")
 		v := b.View(world)
 		return fmt.Sprintf("out=%v pos=%.1f %.1f %.1f items=%d status=%q task=%+v mined=%v home=%v online=%d", v.Out, v.X, v.Y, v.Z, len(v.Items), v.Status, v.Task, v.Stats.Mined, v.Home, world.OnlineCount())
 	}))
+}
+
+// PlaceDoorForTest: a closed wooden door in a wall along X (you walk through it along Z)
+func PlaceDoorForTest(w *World, x, y, z int32) {
+	lo, hi := constants.NewWoodenDoorBlock(), constants.NewWoodenDoorBlock()
+	lo.Metadata, hi.Metadata = 2, 10 // closed, facing +X (Facing(1))
+	w.SetBlock(x, byte(y), z, lo, 0)
+	w.SetBlock(x, byte(y+1), z, hi, 0)
 }

@@ -6,17 +6,11 @@ package bot
 
 import (
 	"fmt"
-	"github.com/leNicDev/retromc/packethandler"
-	"github.com/leNicDev/retromc/player"
 	"math"
 	"sort"
 	"strings"
 
 	"github.com/leNicDev/retromc/constants"
-	"github.com/leNicDev/retromc/crafting"
-	"github.com/leNicDev/retromc/entities"
-	"github.com/leNicDev/retromc/inventory"
-	"github.com/leNicDev/retromc/level"
 )
 
 const (
@@ -27,28 +21,27 @@ const (
 	botBowRange   = 16.0 // with a bow and arrows it shoots from up to this far (and it never misses)
 	botBowStand   = 12.0 // walking up to shoot, it stops this close
 	botArrowSpeed = 3.0  // a fully drawn bow's arrow, blocks a tick
-	botArrowDrop  = 0.03 // what an arrow falls each tick (retromc's entities.arrowGravity)
 )
 
 // botShot: an arrow it shot at foe id (to count the kill if that arrow lands it)
 type botShot struct {
 	mob   int32
 	name  string
-	arrow *entities.Arrow
+	arrow Arrow
 }
 
 // foe: what it fights: a mob, or a player who hit it (with auto-defend on; never its owner)
 type foe struct {
-	m *entities.Mob
-	p *player.Player
+	m *Mob
+	p *Player
 }
 
 // foeOf: the mob or player with that id (zero foe: neither)
-func foeOf(w *level.World, id int32) foe {
-	if m, ok := w.Entities[id].(*entities.Mob); ok {
+func foeOf(w World, id int32) foe {
+	if m := w.Mob(id); m != nil {
 		return foe{m: m}
 	}
-	if p, ok := w.Players[id]; ok {
+	if p := playerById(w, id); p != nil {
 		return foe{p: p}
 	}
 	return foe{}
@@ -59,7 +52,7 @@ func (f foe) id() int32 {
 	if f.m != nil {
 		return f.m.EntityId
 	}
-	return f.p.GetEntityId()
+	return f.p.EntityId
 }
 func (f foe) pos() (float64, float64, float64) {
 	if f.m != nil {
@@ -73,7 +66,7 @@ func (f foe) alive(dim int32) bool {
 	if f.m != nil {
 		return f.m.HP > 0 && f.m.Dimension == dim
 	}
-	return f.p != nil && f.p.HP > 0 && f.p.Dimension == dim && !f.p.IsCreative && !f.p.AuthPending
+	return f.p != nil && f.p.HP > 0 && f.p.Dimension == dim && !f.p.Creative && f.p.Ready
 }
 
 // called: how the log names it: "the Zombie", or a player's name
@@ -85,11 +78,11 @@ func (f foe) called() string {
 }
 func (f foe) hp() (int16, int16) {
 	if f.m != nil {
-		return max(0, f.m.HP), entities.MaxHealth(f.m.MobType)
+		return max(0, f.m.HP), f.m.MaxHP
 	}
 	return max(0, f.p.HP), 20
 }
-func distFoe(p *player.Player, f foe) float64 {
+func distFoe(p *Body, f foe) float64 {
 	x, y, z := f.pos()
 	dx, dy, dz := x-p.X, y-p.Y, z-p.Z
 	return math.Sqrt(dx*dx + dy*dy + dz*dz)
@@ -97,50 +90,36 @@ func distFoe(p *player.Player, f foe) float64 {
 
 // swing hits m with what it holds, like a player's attack (the item's damage, and wear on a tool or weapon), and
 // the other monsters within reach with it
-func (b *Bot) swing(w *level.World, f foe) {
+func (b *Bot) swing(w World, f foe) {
 	pl := b.pl
 	b.swungAt = Bots.tick
 	fx, fy, fz := f.pos()
 	b.lookAt(fx, fy+1, fz)
-	pl.MovementState.ArmSwing = true
+	w.Swing(pl)
 	b.anim = "fight"
-	dmg := int16(1)
-	item := pl.Inventory.Items[pl.HotbarSlot]
-	if item.TypeId != -1 {
-		if d, given := packethandler.WeaponDamage(item.TypeId); given {
-			dmg = d
-			if crafting.HasDurability(item.TypeId) {
-				item.Metadata++
-				if item.Metadata >= crafting.Durability(item.TypeId) {
-					b.event("Its %s broke", itemName(item.TypeId, 0))
-					item = inventory.EmptyItem()
-				}
-				pl.Inventory.Items[pl.HotbarSlot] = item
-				packethandler.SendHeldItem(w, pl)
-			}
-		}
-	}
+	held := pl.Inventory.Items[pl.HotbarSlot].TypeId
 	// a sweep: what it aims at, and every other monster within reach, at once (it's often more than one)
-	b.hitFoe(w, f, dmg)
-	for _, e := range w.Entities {
-		o, ok := e.(*entities.Mob)
-		if !ok || o == f.m || o.HP <= 0 || o.Dimension != pl.Dimension || !isHostile(o) {
+	b.hitFoe(w, f)
+	for _, o := range w.Mobs(pl.Dimension) {
+		if o.EntityId == f.id() || o.HP <= 0 || !isHostile(o) {
 			continue
 		}
 		dx, dy, dz := o.X-pl.X, o.Y-pl.Y, o.Z-pl.Z
 		if dx*dx+dy*dy+dz*dz <= botReach*botReach {
-			b.hitMob(w, o, dmg)
+			b.hitFoe(w, foe{m: o})
 		}
+	}
+	if held != -1 && pl.Inventory.Items[pl.HotbarSlot].TypeId == -1 {
+		b.event("Its %s broke", itemName(held, 0))
 	}
 }
 
 // inReach: the closest live mob within reach (monsters only unless any is true)
-func (b *Bot) inReach(w *level.World, any bool) *entities.Mob {
-	var best *entities.Mob
+func (b *Bot) inReach(w World, any bool) *Mob {
+	var best *Mob
 	bd := botReach * botReach
-	for _, e := range w.Entities {
-		m, ok := e.(*entities.Mob)
-		if !ok || m.HP <= 0 || m.Dimension != b.pl.Dimension || !any && !isHostile(m) {
+	for _, m := range w.Mobs(b.pl.Dimension) {
+		if m.HP <= 0 || !any && !isHostile(m) {
 			continue
 		}
 		dx, dy, dz := m.X-b.pl.X, (m.Y+0.9)-(b.pl.Y+0.9), m.Z-b.pl.Z
@@ -152,7 +131,7 @@ func (b *Bot) inReach(w *level.World, any bool) *entities.Mob {
 }
 
 // defend: on any job but a fight, it hits back at a monster within reach (its job waits meanwhile). true: it did.
-func (b *Bot) defend(w *level.World) bool {
+func (b *Bot) defend(w World) bool {
 	if b.NoDefend || b.Task.Kind == "fight" || b.asleep {
 		return false
 	}
@@ -171,15 +150,15 @@ func (b *Bot) defend(w *level.World) bool {
 }
 
 // attackOrder: go after mob id (the attack order, real time)
-func (b *Bot) attackOrder(w *level.World, args []string) (string, error) {
-	var m *entities.Mob
+func (b *Bot) attackOrder(w World, args []string) (string, error) {
+	var m *Mob
 	if len(args) > 0 {
 		var id int
 		if _, err := fmt.Sscan(args[0], &id); err != nil {
 			return "", fmt.Errorf("attack what?")
 		}
-		mob, ok := w.Entities[int32(id)].(*entities.Mob)
-		if !ok || mob.HP <= 0 || mob.Dimension != b.pl.Dimension {
+		mob := w.Mob(int32(id))
+		if mob == nil || mob.HP <= 0 || mob.Dimension != b.pl.Dimension {
 			return "", fmt.Errorf("there's nothing to attack there")
 		}
 		m = mob
@@ -207,12 +186,12 @@ func (b *Bot) attackOrder(w *level.World, args []string) (string, error) {
 
 // fightBack: a player (not its owner) hurt it: it goes after them as after a mob, until they're dead, gone or out of
 // reach, or its owner gives it another order
-func (b *Bot) fightBack(w *level.World, p *player.Player) {
+func (b *Bot) fightBack(w World, p *Player) {
 	resume := b.Task
 	if resume.Kind == "fight" && b.resume != nil {
 		resume = *b.resume
 	}
-	b.setTask(BotTask{Kind: "fight", Slot: int(p.GetEntityId())})
+	b.setTask(BotTask{Kind: "fight", Slot: int(p.EntityId)})
 	if resume.Kind == "mine" || resume.Kind == "build" || resume.Kind == "area" {
 		b.resume = &resume
 	}
@@ -220,7 +199,7 @@ func (b *Bot) fightBack(w *level.World, p *player.Player) {
 }
 
 // doFight: walk up to the target and keep hitting it, and the monsters near it; then back to the old job
-func (b *Bot) doFight(w *level.World) {
+func (b *Bot) doFight(w World) {
 	pl := b.pl
 	f := foeOf(w, int32(b.Task.Slot))
 	if f.none() || !f.alive(pl.Dimension) || distFoe(pl, f) > botFightGive {
@@ -283,12 +262,12 @@ func (b *Bot) doFight(w *level.World) {
 
 // realtimeView: the mob it's after and the monsters close by that are after it (or within reach), with their health;
 // nil when there are none
-func (b *Bot) realtimeView(w *level.World) *CombatView {
+func (b *Bot) realtimeView(w World) *CombatView {
 	if b.pl == nil { // not out
 		return nil
 	}
 	pl := b.pl
-	me := pl.GetEntityId()
+	me := pl.EntityId
 	v := &CombatView{Realtime: true, Enemies: []EnemyView{}, Log: []string{}}
 	add := func(f foe, target bool) {
 		name := f.called()
@@ -303,7 +282,7 @@ func (b *Bot) realtimeView(w *level.World) *CombatView {
 	if b.bowReady() {
 		near = botBowRange
 	}
-	var target *entities.Mob
+	var target *Mob
 	hasTarget := false
 	if b.Task.Kind == "fight" {
 		if f := foeOf(w, int32(b.Task.Slot)); !f.none() && f.alive(pl.Dimension) {
@@ -311,9 +290,8 @@ func (b *Bot) realtimeView(w *level.World) *CombatView {
 			add(f, true)
 		}
 	}
-	for _, e := range w.Entities {
-		m, ok := e.(*entities.Mob)
-		if !ok || m == target || m.HP <= 0 || m.Dimension != pl.Dimension {
+	for _, m := range w.Mobs(pl.Dimension) {
+		if target != nil && m.EntityId == target.EntityId || m.HP <= 0 {
 			continue
 		}
 		d := distTo(pl, m)
@@ -337,35 +315,16 @@ func (b *Bot) realtimeView(w *level.World) *CombatView {
 	return v
 }
 
-// hitMob: dmg to t from the bot (a swing or an arrow), with knockback; it then goes after the bot
-func (b *Bot) hitMob(w *level.World, t *entities.Mob, dmg int16) {
-	if t.HP <= 0 {
+// hitFoe: the bot hits f with what it holds (the server does the damage, wear and knockback); a kill counts
+func (b *Bot) hitFoe(w World, f foe) {
+	if hp, _ := f.hp(); hp <= 0 {
 		return
 	}
-	if _, fresh := t.Hurt(w, dmg); fresh {
-		packethandler.Knockback(w, b.pl, t)
-	}
-	t.SetTargetForced(b.pl.GetEntityId())
-	if t.HP <= 0 {
+	id, name := f.id(), f.called()
+	w.Hit(b.pl, id)
+	if g := foeOf(w, id); g.none() || !g.alive(b.pl.Dimension) {
 		b.Stats.Kills++
-		b.event("Beat the %s", mobName(t))
-	}
-}
-
-// hitFoe: dmg to f from the bot; a player is hurt as by another player's hit
-func (b *Bot) hitFoe(w *level.World, f foe, dmg int16) {
-	if f.m != nil {
-		b.hitMob(w, f.m, dmg)
-		return
-	}
-	if f.p == nil || f.p.HP <= 0 {
-		return
-	}
-	packethandler.HurtPlayer(w, f.p, b.pl, dmg)
-	packethandler.Knockback(w, b.pl, f.p)
-	if f.p.HP <= 0 {
-		b.Stats.Kills++
-		b.event("Beat %s", f.p.Username)
+		b.event("Beat %s", name)
 	}
 }
 
@@ -375,16 +334,16 @@ func (b *Bot) bowReady() bool {
 }
 
 // clearShot: nothing solid between its eyes and f's middle
-func (b *Bot) clearShot(w *level.World, f foe) bool {
+func (b *Bot) clearShot(w World, f foe) bool {
 	pl := b.pl
 	mx, my, mz := f.pos()
-	fx, fy, fz := pl.X, pl.Y+packethandler.PlayerEyeHeight, pl.Z
+	fx, fy, fz := pl.X, pl.Y+playerEyeHeight, pl.Z
 	dx, dy, dz := mx-fx, my+0.9-fy, mz-fz
 	steps := int(math.Sqrt(dx*dx+dy*dy+dz*dz) / 0.25)
 	for i := 1; i < steps; i++ {
 		t := float64(i) / float64(steps)
 		p := BlockPos{int32(math.Floor(fx + dx*t)), int32(math.Floor(fy + dy*t)), int32(math.Floor(fz + dz*t))}
-		if bl := blockAt(w, p, pl.Dimension); !entities.HasNoCollision(bl) && !bl.IsFluid() {
+		if bl := blockAt(w, p, pl.Dimension); !passableBlock(bl) && !bl.IsFluid() {
 			return false
 		}
 	}
@@ -392,29 +351,23 @@ func (b *Bot) clearShot(w *level.World, f foe) bool {
 }
 
 // canShoot: a bow and arrows, f within range and in sight
-func (b *Bot) canShoot(w *level.World, f foe) bool {
+func (b *Bot) canShoot(w World, f foe) bool {
 	return b.bowReady() && distFoe(b.pl, f) <= botBowRange && b.clearShot(w, f)
 }
 
 // shoot an arrow at m: it uses one up, the arrow flies straight there and hits when it arrives (a bot doesn't miss)
-func (b *Bot) shoot(w *level.World, f foe) {
+func (b *Bot) shoot(w World, f foe) {
 	pl := b.pl
 	b.swungAt = Bots.tick
 	mx, my, mz := f.pos()
 	b.lookAt(mx, my+0.9, mz)
 	b.anim = "fight"
 	b.takeFromBag(constants.Arrow.Value, 1)
-	// a real arrow, as a player's bow shoots, but full strength and without spread, aimed where the foe will be
-	// when it gets there (its drift on the way, and the drop over the flight)
-	a := entities.NewArrow(w.NextEntityId(), pl, pl.X, pl.Y+packethandler.PlayerEyeHeight, pl.Z, pl.Yaw, pl.Pitch, pl.Dimension)
-	if f.m != nil {
+	if f.m != nil { // aimed where it will be when the arrow gets there
 		t := distFoe(pl, f) / botArrowSpeed
 		mx, mz = mx+f.m.Vx*t, mz+f.m.Vz*t
 	}
-	dx, dy, dz := mx-a.X, my+0.9-a.Y, mz-a.Z
-	t := math.Sqrt(dx*dx+dy*dy+dz*dz) / botArrowSpeed
-	a.SetHeading(dx, dy+botArrowDrop*t*t/2, dz, botArrowSpeed, 0)
-	w.AddEntity(a)
+	a := w.Shoot(pl, mx, my+0.9, mz)
 	b.shots = append(b.shots, botShot{mob: f.id(), name: f.called(), arrow: a})
 	if b.Task.Kind == "fight" {
 		b.status = fmt.Sprintf("Shooting at %s (%d arrows)", f.called(), b.bagCount(constants.Arrow.Value))
@@ -425,14 +378,14 @@ func (b *Bot) shoot(w *level.World, f foe) {
 }
 
 // landShots: its arrows that hit: the server's arrow did the damage; a kill counts as the bot's
-func (b *Bot) landShots(w *level.World) {
+func (b *Bot) landShots(w World) {
 	keep := b.shots[:0]
 	for _, s := range b.shots {
-		if s.arrow.HitId == 0 && !s.arrow.Dead && !s.arrow.InGround { // still flying
+		if s.arrow.Hit() == 0 && !s.arrow.Done() { // still flying
 			keep = append(keep, s)
 			continue
 		}
-		if s.arrow.HitId != s.mob {
+		if s.arrow.Hit() != s.mob {
 			continue
 		}
 		if f := foeOf(w, s.mob); f.none() || !f.alive(b.pl.Dimension) {
@@ -444,7 +397,7 @@ func (b *Bot) landShots(w *level.World) {
 }
 
 // attack: shoot f if it can, else hit it if it's within reach. true: it did either.
-func (b *Bot) attack(w *level.World, f foe) bool {
+func (b *Bot) attack(w World, f foe) bool {
 	if b.canShoot(w, f) {
 		b.shoot(w, f)
 		return true
@@ -457,13 +410,12 @@ func (b *Bot) attack(w *level.World, f foe) bool {
 }
 
 // comingFor: the closest monster in bow range and in sight that's after the bot
-func (b *Bot) comingFor(w *level.World) *entities.Mob {
-	var best *entities.Mob
+func (b *Bot) comingFor(w World) *Mob {
+	var best *Mob
 	bd := botBowRange
-	me := b.pl.GetEntityId()
-	for _, e := range w.Entities {
-		m, ok := e.(*entities.Mob)
-		if !ok || m.HP <= 0 || m.Dimension != b.pl.Dimension || m.TargetId != me || !isHostile(m) {
+	me := b.pl.EntityId
+	for _, m := range w.Mobs(b.pl.Dimension) {
+		if m.HP <= 0 || m.TargetId != me || !isHostile(m) {
 			continue
 		}
 		if d := distTo(b.pl, m); d < bd && b.clearShot(w, foe{m: m}) {
@@ -495,9 +447,9 @@ func (b *Bot) whyNoBow() string {
 
 // ---------------------------------------------------------------- (from the old combat.go)
 
-func mobName(m *entities.Mob) string { return m.GetName() }
+func mobName(m *Mob) string { return m.Name }
 
-func distTo(p *player.Player, m *entities.Mob) float64 {
+func distTo(p *Body, m *Mob) float64 {
 	dx, dy, dz := m.X-p.X, m.Y-p.Y, m.Z-p.Z
 	return math.Sqrt(dx*dx + dy*dy + dz*dz)
 }

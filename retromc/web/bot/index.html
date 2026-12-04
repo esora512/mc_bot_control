@@ -1,0 +1,2749 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bot Control</title>
+<!-- The retromc bot page. The map drawing (4-pixel isometric cubes, drawn back to front) and its colours come from
+     beta-map (MIT licence, https://github.com/esora512/beta-map); the look is beta-map's Pocket Edition GUI.
+     Monocraft font: SIL Open Font License, Monocraft-OFL.txt. -->
+<style>
+  @font-face { font-family: Monocraft; src: url("Monocraft.ttf") format("truetype"); font-display: swap; }
+  :root { --u: 2px;
+          --bg: #2a2626; --edge: #000;
+          --face: #938681; --face-hi: #b9b0ac; --face-lo: #534a4f;
+          --btn: #978884; --btn-hover: #a69793; --btn-hi: #bab0aa; --btn-lo: #2a2829;
+          --down: #726467; --down-hi: #b9aeab; --down-lo: #2b2628;
+          --well: #a89995; --slot: #8b8b8b; --slot-hi: #fff; --slot-lo: #373737;
+          --text: #fff; --shadow: #3f3f3f; --dim: #c3b9b4; --dim-shadow: #6f6669;
+          --good: #6dff5a; --good-shadow: #1b3f16; --bad: #ff6b5a; --bad-shadow: #3f1616; --gold: #f2c94c;
+          --font: Monocraft, ui-monospace, Consolas, monospace; }
+  @media (max-width: 600px) { :root { --u: 1.5px; } }
+  button, .slot, select, input { touch-action: manipulation; }
+  @media (pointer: coarse) { button { min-height: 40px; } #craftPanel .grid { grid-template-columns: repeat(auto-fill, minmax(44px, 1fr)); } }
+  * { border-radius: 0 !important; box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; min-height: 100%; background: var(--bg); color: var(--text);
+               font: calc(9 * var(--u)) / calc(11 * var(--u)) var(--font); }
+  body { display: flex; flex-direction: column; min-height: 100vh; }
+  p { margin: 0; }
+  .dim { color: var(--dim); text-shadow: var(--u) var(--u) 0 var(--dim-shadow); }
+  .good { color: var(--good); text-shadow: var(--u) var(--u) 0 var(--good-shadow); }
+  .bad { color: var(--bad); text-shadow: var(--u) var(--u) 0 var(--bad-shadow); }
+
+  /* the outer frame and sunk wells, as on beta-map */
+  .panel { background: var(--face); text-shadow: var(--u) var(--u) 0 var(--shadow);
+           border: calc(2 * var(--u)) solid; border-color: var(--face-hi) var(--face-lo) var(--face-lo) var(--face-hi);
+           box-shadow: 0 0 0 var(--u) var(--edge); padding: calc(4 * var(--u)); }
+  .well { background: var(--well); border: solid; border-width: calc(2 * var(--u)) var(--u);
+          border-color: var(--down-lo) var(--down-hi) var(--down-hi) var(--down-lo); padding: calc(3 * var(--u)); }
+  h2 { font: inherit; margin: 0 0 calc(3 * var(--u)); }
+
+  button, select, input { font: inherit; color: var(--text); }
+  button { background: var(--btn); cursor: pointer; text-shadow: var(--u) var(--u) 0 var(--shadow);
+           border: solid; border-width: calc(2 * var(--u)) var(--u) var(--u) var(--u);
+           border-color: var(--btn-hi) var(--btn-lo) var(--btn-lo) var(--btn-hi);
+           padding: calc(3 * var(--u)) calc(4 * var(--u)) calc(4 * var(--u)); }
+  button:hover { background: var(--btn-hover); }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: var(--u) solid var(--gold); outline-offset: var(--u); }
+  button:active, button[aria-pressed="true"] { background: var(--down); padding-top: calc(4 * var(--u)); padding-bottom: calc(3 * var(--u));
+           border-color: var(--down-lo) var(--down-hi) var(--down-hi) var(--down-lo); }
+  button:disabled { color: var(--dim); text-shadow: var(--u) var(--u) 0 var(--dim-shadow); cursor: default; background: var(--btn); }
+  button.go { background: #5d8a45; border-color: #8fc06f #20321a #20321a #8fc06f; }
+  button.go:hover { background: #6a9a50; }
+  button.stop { background: #9a5048; border-color: #c98a82 #3a1a17 #3a1a17 #c98a82; }
+  select, input { background: #000; border: var(--u) solid #a0a0a0; padding: calc(2 * var(--u)) calc(3 * var(--u)); min-width: 0; }
+  .row { display: flex; gap: calc(3 * var(--u)); align-items: stretch; flex-wrap: wrap; }
+  .row > * { flex: 1 1 auto; }
+
+  /* ---- sign in */
+  #login { margin: auto; width: min(calc(170 * var(--u)), calc(100vw - 32px)); display: grid; gap: calc(4 * var(--u)); }
+  #login label { display: grid; gap: var(--u); }
+  #login input { width: 100%; }
+  #login .err { min-height: calc(11 * var(--u)); }
+
+  /* ---- the app */
+  #app { flex: 1; display: grid; grid-template-columns: 1fr calc(156 * var(--u)); gap: calc(5 * var(--u));
+         padding: calc(5 * var(--u)); min-height: 0; }
+  @media (max-width: 900px) { #app { grid-template-columns: 1fr; } }
+  #mapPanel { position: sticky; top: calc(5 * var(--u)); height: calc(100vh - 10 * var(--u)); display: flex; flex-direction: column;
+              gap: calc(3 * var(--u)); padding: calc(3 * var(--u)); }
+  @media (max-width: 900px) { #mapPanel { position: relative; top: 0; height: 70vh; } }
+  #view { position: relative; flex: 1; overflow: hidden; background: #c0d8ff; cursor: grab; touch-action: none; min-height: 300px; }
+  #view.nether { background: #330808; }
+  #view.dragging { cursor: grabbing; }
+  #stars { position: absolute; inset: 0; opacity: 0; pointer-events: none;
+           background-image: radial-gradient(1.5px 1.5px at 12% 18%, #fff 50%, transparent 51%), radial-gradient(1.5px 1.5px at 37% 8%, #fff 50%, transparent 51%),
+             radial-gradient(1px 1px at 63% 22%, #fff 50%, transparent 51%), radial-gradient(1.5px 1.5px at 81% 12%, #dde 50%, transparent 51%),
+             radial-gradient(1px 1px at 24% 41%, #fff 50%, transparent 51%), radial-gradient(1.5px 1.5px at 92% 38%, #fff 50%, transparent 51%),
+             radial-gradient(1px 1px at 7% 63%, #ccd 50%, transparent 51%), radial-gradient(1.5px 1.5px at 52% 52%, #fff 50%, transparent 51%),
+             radial-gradient(1px 1px at 72% 71%, #fff 50%, transparent 51%), radial-gradient(1.5px 1.5px at 33% 83%, #eef 50%, transparent 51%),
+             radial-gradient(1px 1px at 88% 88%, #fff 50%, transparent 51%), radial-gradient(1px 1px at 46% 96%, #fff 50%, transparent 51%);
+           background-size: 240px 240px; transition: opacity 2s; }
+  #box3Bar { position: absolute; left: 50%; top: calc(2 * var(--u)); transform: translateX(-50%); flex-wrap: wrap; justify-content: center; max-width: calc(100% - 16px); z-index: 3; }
+  #glCv { position: absolute; left: 0; top: 0; width: 100%; height: 100%; cursor: crosshair; touch-action: none; }
+  #sideCv { position: absolute; left: 0; top: 0; image-rendering: pixelated; }
+  #cv { position: absolute; left: 0; top: 0; image-rendering: pixelated; image-rendering: crisp-edges; transform-origin: 0 0; }
+  .tag { position: absolute; transform: translate(-50%, -100%); white-space: nowrap; pointer-events: none; color: #fff;
+         background: rgba(0,0,0,.45); padding: 0 calc(2 * var(--u)) var(--u); text-shadow: var(--u) var(--u) 0 var(--shadow); }
+  .tag.me { color: var(--gold); }
+  #buildBar { display: grid; gap: calc(3 * var(--u)); }
+  #hotbar { display: flex; flex-wrap: wrap; gap: calc(2 * var(--u)); }
+  .pal { position: relative; width: calc(20 * var(--u)); height: calc(20 * var(--u)); padding: calc(2 * var(--u)); cursor: pointer;
+         background: var(--slot); border: var(--u) solid; border-color: var(--slot-lo) var(--slot-hi) var(--slot-hi) var(--slot-lo); }
+  .pal canvas { width: 100%; height: 100%; image-rendering: pixelated; display: block; }
+  .pal b { position: absolute; right: 0; bottom: -2px; font-weight: normal; font-size: calc(7 * var(--u)); text-shadow: var(--u) var(--u) 0 var(--shadow); }
+  .pal.sel { outline: calc(2 * var(--u)) solid var(--gold); outline-offset: calc(-1 * var(--u)); }
+  .pal.none { opacity: .55; }
+  #view.building, #view.selecting { cursor: crosshair; }
+  .views { display: inline-flex; }
+  .views button + button { margin-left: calc(-1 * var(--u)); }
+  #areaBar { align-items: center; margin-bottom: calc(3 * var(--u)); }
+  #areaBar input { width: calc(30 * var(--u)); }
+  #areaInfo { flex: 1 1 auto; }
+  #mapbar { display: flex; gap: calc(3 * var(--u)); flex-wrap: wrap; align-items: center; }
+  #mapbar .sp { flex: 1; }
+  #mapbar button { min-width: calc(20 * var(--u)); }
+  #menu { position: absolute; z-index: 5; display: grid; gap: calc(2 * var(--u)); padding: calc(3 * var(--u)); min-width: calc(90 * var(--u)); }
+  #menu p { margin-bottom: var(--u); }
+  #bubble { position: absolute; left: calc(6 * var(--u)); top: calc(6 * var(--u)); padding: calc(2 * var(--u)) calc(4 * var(--u)) calc(3 * var(--u));
+            pointer-events: none; max-width: calc(100% - 12 * var(--u)); }
+
+  #side { display: flex; flex-direction: column; gap: calc(5 * var(--u)); min-width: 0; }
+  #who { display: flex; gap: calc(4 * var(--u)); align-items: center; }
+  #who h1 { font: inherit; margin: 0; flex: 1; }
+  #hearts { image-rendering: pixelated; display: block; }
+  #status { margin-top: calc(2 * var(--u)); }
+  .bar { height: calc(5 * var(--u)); background: #3a3a3a; border: var(--u) solid #000; margin-top: calc(3 * var(--u)); }
+  .bar i { display: block; height: 100%; background: var(--good); box-shadow: inset 0 calc(-1 * var(--u)) 0 #3c9c2c; }
+  #msg { min-height: calc(11 * var(--u)); margin-top: calc(3 * var(--u)); }
+  #orders { display: grid; gap: calc(3 * var(--u)); }
+  #mineRow select { flex: 1 1 100%; }
+  #mineRow input { flex: 1 1 0; width: calc(30 * var(--u)); }
+
+  /* crafting: slots, like the game's recipe book */
+  #craftPanel .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(20 * var(--u)), 1fr)); gap: 0;
+    background: #c6c6c6; padding: calc(3 * var(--u)); }
+  #craftPanel .grid:empty { display: none; }
+  #craftPanel .slot { cursor: pointer; }
+  #craftPanel .slot.no { opacity: .45; cursor: default; }
+  #craftName { min-height: 1.2em; margin: calc(2 * var(--u)) 0 0; }
+  #chest { display: grid; grid-template-columns: repeat(9, 1fr); background: #c6c6c6; padding: calc(3 * var(--u));
+           border: calc(2 * var(--u)) solid; border-color: #fff #555 #555 #fff; }
+  #chestMenu { margin-top: calc(4 * var(--u)); align-items: center; }
+  #chestName { flex: 2 1 100%; }
+  #chestHint { margin-top: calc(3 * var(--u)); }
+  /* the bag: Minecraft's inventory slots */
+  #bag { display: grid; grid-template-columns: repeat(9, 1fr); gap: 0; background: #c6c6c6; padding: calc(3 * var(--u));
+         border: calc(2 * var(--u)) solid; border-color: #fff #555 #555 #fff; }
+  .slot { position: relative; aspect-ratio: 1; background: var(--slot); border: var(--u) solid;
+          border-color: var(--slot-lo) var(--slot-hi) var(--slot-hi) var(--slot-lo); }
+  .slot canvas { position: absolute; left: 6%; top: 6%; width: 88%; height: 88%; image-rendering: pixelated; }
+  .slot b { position: absolute; right: var(--u); bottom: 0; font-weight: normal; text-shadow: var(--u) var(--u) 0 var(--shadow); }
+  .slot.held { outline: var(--u) solid #fff; outline-offset: calc(-2 * var(--u)); }
+  .slot .dur { position: absolute; left: 12%; right: 12%; bottom: 6%; height: calc(2 * var(--u)); background: #000; }
+  .slot .dur i { display: block; height: 50%; }
+  .hotgap { grid-column: 1 / -1; height: calc(4 * var(--u)); }
+  .bagHead { display: flex; align-items: center; gap: calc(4 * var(--u)); margin-bottom: calc(3 * var(--u)); }
+  .bagHead h2 { flex: 1; margin: 0; }
+  .slot.picked { outline: calc(2 * var(--u)) solid var(--gold); outline-offset: calc(-2 * var(--u)); }
+  .slot.over { background: #a8a8a8; }
+  .slot[draggable="true"] { cursor: grab; }
+  #slotMenu { margin-top: calc(4 * var(--u)); align-items: center; }
+  #slotName { flex: 2 1 100%; }
+  #bagHint { margin-top: calc(3 * var(--u)); }
+
+  #tiles { display: grid; grid-template-columns: 1fr 1fr; gap: calc(3 * var(--u)); }
+  .tile { display: grid; gap: var(--u); }
+  .well .dim { color: #3f3a3a; text-shadow: none; }
+  .tile b { font-weight: normal; font-size: calc(18 * var(--u)); line-height: calc(20 * var(--u)); }
+  #mined { display: grid; gap: calc(2 * var(--u)); margin-top: calc(4 * var(--u)); }
+  .minedRow { display: flex; align-items: center; gap: calc(4 * var(--u)); }
+  .minedRow canvas { width: calc(10 * var(--u)); height: calc(10 * var(--u)); image-rendering: pixelated; }
+  .minedRow span { flex: 1; }
+  #fightPanel { border-color: #e0a07a #5a2a1f #5a2a1f #e0a07a; }
+  #turnBar { margin: 0 0 calc(3 * var(--u)); }
+  #turnBar.late i { background: #d83a2a; box-shadow: none; animation: blink .5s steps(2) infinite; }
+  @keyframes blink { 50% { opacity: .35; } }
+  #fightTurn.mine { color: var(--good); text-shadow: var(--u) var(--u) 0 var(--good-shadow); }
+  #enemies { display: grid; gap: calc(3 * var(--u)); margin-bottom: calc(4 * var(--u)); }
+  .enemy { display: grid; grid-template-columns: 1fr auto; gap: var(--u) calc(4 * var(--u)); cursor: pointer;
+           padding: calc(2 * var(--u)) calc(3 * var(--u)); border: var(--u) solid transparent; }
+  .enemy.sel { border-color: var(--gold); }
+  .enemy.turn .nm::after { content: "  (its turn)"; color: #ffb0a0; }
+  #fightPanel.rt .enemy.turn .nm::after { content: "  (target)"; color: var(--gold); }
+  .enemy .hpbar { grid-column: 1 / -1; height: calc(4 * var(--u)); background: #3a1a1a; border: var(--u) solid #000; }
+  .enemy .hpbar i { display: block; height: 100%; background: #e04040; }
+  #fightLog { list-style: none; margin: calc(4 * var(--u)) 0 0; padding: calc(3 * var(--u)); display: grid; gap: var(--u);
+              max-height: calc(70 * var(--u)); overflow-y: auto; background: #1d1b1b; border-color: #000 #555 #555 #000; }
+  #chatLog { list-style: none; margin: 0 0 calc(3 * var(--u)); padding: calc(3 * var(--u)); display: grid; gap: calc(2 * var(--u));
+             height: calc(110 * var(--u)); overflow-y: auto; align-content: start; background: #1d1b1b; border-color: #000 #555 #555 #000; }
+  #chatLog li { overflow-wrap: anywhere; }
+  #chatLog .who { color: #f2c94c; }
+  #chatLog .web .who { color: #7fd3ff; }
+  #chatLog .ev { color: #e8d26a; }
+  #chatLog .me { background: rgba(242, 201, 76, .18); }
+  #chatLog .t { color: #8a8080; text-shadow: none; margin-right: calc(3 * var(--u)); }
+  #chatForm input { flex: 3 1 0; }
+  #online { text-align: right; }
+  #log { list-style: none; margin: 0; padding: 0; display: grid; gap: calc(2 * var(--u)); max-height: calc(130 * var(--u)); overflow: auto; }
+  #log li { display: grid; grid-template-columns: calc(34 * var(--u)) 1fr; gap: calc(3 * var(--u)); }
+</style>
+</head>
+<body>
+
+<form id="login" class="panel" hidden>
+  <h2>Bot control</h2>
+  <p class="dim">Send your bot to work while you're away. In game, type <span class="good">/bot link</span> for a code.</p>
+  <div class="well" style="display:grid;gap:calc(4 * var(--u))">
+    <label>Minecraft name <input id="lname" autocomplete="username" maxlength="16" required></label>
+    <label id="lcodeL">Code from /bot link <input id="lcode" autocomplete="one-time-code" maxlength="8"></label>
+    <label id="lpassL" hidden>Password (/register) <input id="lpass" type="password" autocomplete="current-password"></label>
+  </div>
+  <div class="row"><button class="go" type="submit">Sign in</button><button type="button" id="lswap">Use password</button></div>
+  <p class="err bad" id="lerr"></p>
+</form>
+
+<main id="app" hidden>
+  <section id="mapPanel" class="panel">
+    <div id="mapbar">
+      <button id="rotL" title="Turn left">&lt;</button><button id="rotR" title="Turn right">&gt;</button>
+      <button id="zoomOut" title="Zoom out">-</button><button id="zoomIn" title="Zoom in">+</button>
+      <button id="cutBtn" title="Cut away what's above the bot">Cut: auto</button>
+      <button id="layerDown" title="Slice the map one layer lower (Page Down, or Shift + wheel)">&#9660;</button><button id="layerUp" title="Slice the map one layer higher (Page Up, or Shift + wheel)">&#9650;</button>
+      <button id="detailBtn" title="Size of a block on the map">Detail: 8 px</button>
+      <span class="views"><button id="isoBtn" aria-pressed="true" title="The map, from an angle">Map</button><button id="topBtn" aria-pressed="false" title="Straight down, like a floor plan: good for building">Top</button><button id="sideBtn" aria-pressed="false" title="A cross-section through the bot, seen from the side (like Terraria): good for digging down">Side</button><button id="d3Btn" aria-pressed="false" title="3D, with a free camera: W A S D to fly, Space / Q to go up / down, drag to look, F back to the bot">3D</button></span>
+      <button id="followBtn" aria-pressed="true">Follow</button>
+      <button id="buildBtn" aria-pressed="false" title="Draw what the bot should build">Build</button>
+      <button id="areaBtn" aria-pressed="false" title="Drag over the blocks the bot should mine">Mine area</button>
+      <span class="sp"></span>
+      <span class="dim" id="coords"></span>
+    </div>
+    <div id="buildBar" hidden>
+      <div id="hotbar"></div>
+      <p class="dim" id="holding"></p>
+      <div class="row">
+        <button id="toolPlace" aria-pressed="true">Place</button>
+        <button id="toolFill" aria-pressed="false" title="Fill a hole: the block you point at and everything empty under it">Fill</button>
+        <button id="toolErase" aria-pressed="false">Erase</button>
+        <button id="toolRect" aria-pressed="false" title="Drag marks a rectangle (the same as Shift + drag)">Rectangle</button>
+        <button id="toolShape" hidden title="What a box you drag in 3D becomes: all of it, just its shell, or only its walls">Box: solid</button>
+        <button id="planClear">Clear plan</button>
+        <button id="planUndo" hidden>Undo clear</button>
+        <button id="buildGo" class="go">Build it</button>
+      </div>
+      <p class="dim" id="buildInfo">Click a block's side to plan a block there. Fill plans a hole full, from the bottom. Right-click (or Erase) takes one away, or marks a real block to be mined. Shift + drag (or Rectangle) marks a rectangle; ▼ ▲ (or Page Down / Up) slice the map a layer at a time.</p>
+    </div>
+    <div id="areaBar" class="row" hidden>
+      <span class="dim" id="areaInfo"></span>
+      <label class="dim" for="areaDepth" id="areaDepthLabel">layers deep</label>
+      <input id="areaDepth" type="number" min="1" max="16" value="1">
+      <button id="areaGo" class="go" disabled>Mine it</button>
+      <button id="areaCancel">Clear</button>
+    </div>
+    <div id="view">
+      <div id="stars"></div>
+      <canvas id="cv"></canvas>
+      <canvas id="sideCv" hidden></canvas>
+      <canvas id="glCv" hidden></canvas>
+      <div id="tags"></div>
+      <div id="bubble" class="panel" hidden></div>
+      <div id="menu" class="panel" hidden></div>
+      <div id="box3Bar" class="panel row" hidden>
+        <span class="dim" id="box3Info"></span>
+        <button id="box3Down" title="Lower (wheel, Page Down or ↓)">&#9660;</button><button id="box3Up" title="Taller (wheel, Page Up or ↑)">&#9650;</button>
+        <button id="box3Shape" title="All of it, just its shell, or only its walls">Box: solid</button>
+        <button id="box3Go" class="go" title="Enter">Plan it</button><button id="box3Cancel" title="Escape">Cancel</button>
+      </div>
+    </div>
+  </section>
+
+  <aside id="side">
+    <section class="panel">
+      <div id="who"><h1 id="botName">~bot</h1><canvas id="hearts" width="81" height="9"></canvas></div>
+      <p id="status" class="dim">...</p>
+      <div class="bar" id="taskBar" hidden><i id="taskFill" style="width:0"></i></div>
+      <p id="where" class="dim"></p>
+    </section>
+
+    <section class="panel" id="fightPanel" hidden>
+      <div class="bagHead"><h2 id="fightTitle">Fight!</h2><span id="fightTurn"></span></div>
+      <div id="turnBar" class="bar" hidden title="Time left to choose: then it picks by itself"><i></i></div>
+      <div id="enemies"></div>
+      <div class="row" id="fightBtns">
+        <button id="lightBtn" class="go" title="Likely to hit, normal damage, little wear">Light attack</button>
+        <button id="heavyBtn" class="stop" title="May miss, double damage, more wear">Heavy attack</button>
+        <button id="eatBtn" title="Eat something from the bag: health back, but it takes the turn">Eat</button>
+        <button id="fleeBtn" title="A 50% chance to get away">Flee</button>
+      </div>
+      <ul id="fightLog" class="well"></ul>
+    </section>
+
+    <section class="panel" id="chatPanel">
+      <div class="bagHead"><h2>Chat</h2><span class="dim" id="online"></span></div>
+      <ul id="chatLog" class="well"></ul>
+      <form id="chatForm" class="row">
+        <input id="chatIn" maxlength="100" autocomplete="off" placeholder="Say something in game" aria-label="Chat message">
+        <button class="go" type="submit">Send</button>
+      </form>
+      <p id="chatErr" class="bad"></p>
+    </section>
+
+    <section class="panel" id="orders">
+      <h2>Orders</h2>
+      <div class="row">
+        <button id="spawnBtn" class="go">Send out</button>
+        <button id="stopBtn" class="stop">Stop</button>
+      </div>
+      <div class="row" id="mineRow">
+        <select id="mineSel" aria-label="Block to mine"></select>
+        <input id="mineCount" type="number" min="1" max="2304" value="64" aria-label="How many">
+        <button id="mineBtn" class="go">Mine</button>
+      </div>
+      <div class="row">
+        <button id="comeBtn">Come to me</button>
+        <button id="homeBtn">Unload at home</button>
+        <button id="respawnBtn" class="stop" title="Stuck? It dies where it is (dropping what it carries there) and comes back at the world spawn">Respawn at spawn</button>
+        <button id="collectBtn" title="Pick up what lies within 48 blocks, and go back for its things where it last died (they vanish after 5 minutes)">Collect items</button>
+        <button id="fightNowBtn" hidden title="Go after the closest monster (within 16 blocks), and the ones around it, till none are left">Fight</button>
+        <button id="sleepBtn" hidden title="Go to the nearest bed (within 32 blocks) and sleep till morning">Sleep</button>
+        <button id="forgetDeathBtn" hidden title="Take the red X where it died off the map">Clear death mark</button>
+      </div>
+      <p class="dim">Click a block for what it can do there (walk, mine, make a chest home). Right-click (or hold a finger on it) puts down the block it holds, where the yellow outline shows. Two fingers zoom and move the map.</p>
+      <p id="msg"></p>
+    </section>
+
+    <section class="panel">
+      <div class="bagHead"><h2>Bag</h2><span><button id="defendBtn" hidden title="Hit back at monsters that come within reach, with whatever it holds (give it a sword before you leave it alone)">Auto-defend: on</button> <button id="autoBtn" title="Let it pick the best tool for each block">Auto tools: on</button></span></div>
+      <div id="bag"></div>
+      <div id="slotMenu" class="row" hidden>
+        <span id="slotName" class="dim"></span>
+        <button id="holdBtn" class="go">Hold</button><button id="eatSlotBtn" class="go" hidden>Eat</button><button id="moveBtn">Move</button>
+        <button id="storeBtn" hidden title="Take this stack to the home chest">Store</button><button id="dropBtn" class="stop">Drop</button>
+      </div>
+      <p class="dim" id="bagHint">Click a slot to hold, move or drop it. Drag to rearrange.</p>
+    </section>
+
+    <section class="panel" id="craftPanel">
+      <div class="bagHead"><h2>Craft</h2><button id="craftAll" aria-pressed="false">Show all</button></div>
+      <div id="recipes" class="grid"></div>
+      <h2 id="smeltHead" hidden>Smelt</h2>
+      <div id="smelts" class="grid"></div>
+      <p class="dim" id="craftName">&nbsp;</p>
+    </section>
+
+    <section class="panel" id="homePanel" hidden>
+      <div class="bagHead"><h2>Home chest</h2><span id="chestLock" class="dim" hidden title="The chest is in someone else's claim: it only unloads there">🔒 in someone's claim</span></div>
+      <div id="chest" class="bagGrid"></div>
+      <div id="chestMenu" class="row" hidden>
+        <span id="chestName" class="dim"></span>
+        <button id="fetchBtn" class="go">Fetch</button>
+        <button id="chestMoveBtn" title="Then click the slot to move it to (or drag a stack onto another slot)">Move</button>
+      </div>
+      <p class="dim" id="chestHint"></p>
+    </section>
+
+    <section class="panel">
+      <h2>Done so far</h2>
+      <div id="tiles"></div>
+      <div id="mined"></div>
+    </section>
+
+    <section class="panel">
+      <h2>What happened</h2>
+      <ul id="log"></ul>
+      <div class="row" style="margin-top:calc(4 * var(--u))"><button id="logout">Sign out</button></div>
+    </section>
+  </aside>
+</main>
+
+<script>
+"use strict";
+// ---------------------------------------------------------------- colours (Beta 1.7.3 block ids), from beta-map
+const COL = {1:[125,125,125],2:[106,160,64],3:[134,96,67],4:[112,112,112],5:[180,144,90],7:[60,60,60],
+  8:[48,86,200],9:[48,86,200],10:[214,96,20],11:[214,96,20],12:[219,211,160],13:[136,126,126],14:[150,140,110],
+  15:[140,128,120],16:[100,100,100],17:[102,81,50],18:[56,108,36],19:[195,195,80],20:[205,232,240],21:[100,110,150],
+  22:[30,67,140],23:[110,110,110],24:[216,203,155],25:[100,67,50],26:[160,35,35],27:[150,120,80],28:[150,120,80],
+  29:[110,110,90],30:[220,220,220],33:[110,110,90],34:[110,110,90],35:[222,222,222],41:[250,215,60],42:[220,220,220],
+  43:[165,165,165],44:[165,165,165],45:[150,80,65],46:[200,60,40],47:[120,90,50],48:[80,110,80],49:[24,20,36],
+  51:[240,140,30],52:[30,50,70],53:[180,144,90],54:[150,105,40],56:[129,140,143],57:[100,220,215],58:[140,95,55],
+  59:[150,170,50],60:[110,75,45],61:[95,95,95],62:[95,95,95],64:[150,115,70],65:[160,125,75],67:[112,112,112],
+  71:[190,190,190],73:[132,107,107],74:[132,107,107],78:[240,250,250],79:[165,195,245],80:[240,250,250],81:[20,120,30],
+  82:[160,165,180],83:[140,190,90],84:[100,67,50],85:[150,115,70],86:[200,120,20],87:[120,52,50],88:[85,65,50],
+  89:[245,225,140],90:[130,50,210],91:[220,140,30],92:[230,220,220],93:[150,150,150],94:[150,150,150],95:[150,105,40],96:[130,100,60]};
+const WOOL = [[222,222,222],[234,128,56],[190,74,201],[110,140,210],[196,180,30],[65,174,56],[208,132,153],[64,64,64],
+  [155,161,161],[46,110,137],[126,61,181],[46,56,141],[79,50,31],[53,70,27],[150,52,48],[25,22,22]];
+const OTHER = [150,150,150], HIDDEN = [52,48,58];
+const ORE = {14:[240,210,70],15:[216,175,147],16:[24,24,24],21:[40,70,190],56:[110,236,230],73:[220,20,20],74:[255,60,60]};
+const LOGS = [[102,81,50],[58,42,26],[206,203,190]];
+// see-through: light gets past it (the same list as the server's)
+const CLEAR = new Uint8Array(256);
+for (const id of [0,6,8,9,10,11,18,20,27,28,30,31,32,37,38,39,40,50,51,55,59,63,64,65,66,68,69,70,71,72,75,76,77,78,79,81,83,85,90,92,93,94,96,254]) CLEAR[id] = 1;
+const SMALL = new Set([6,27,28,31,32,37,38,39,40,50,51,55,59,63,65,66,68,69,70,72,75,76,77,78,83]);
+const WATER = new Set([8,9]), LAVA = new Set([10,11]);
+const SAND_LIKE = new Set([12,13,3,2,87,88,24,1,4]);
+
+// ---------------------------------------------------------------- talking to the server
+let token = null;
+try { token = localStorage.getItem("retromc-bot-token"); } catch (e) {}
+const $ = id => document.getElementById(id);
+
+async function api(path, body) {
+  const opt = { headers: { "Authorization": "Bearer " + token }, cache: "no-store" };
+  if (body !== undefined) { opt.method = "POST"; opt.body = JSON.stringify(body); opt.headers["Content-Type"] = "application/json"; }
+  const r = await fetch("api/" + path, opt);
+  let data = {};
+  try { data = await r.json(); } catch (e) {}
+  if (r.status === 401) { signOut(false); throw new Error(data.error || "sign in"); }
+  if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+  return data;
+}
+
+function signOut(tell) {
+  if (tell && token) api("logout", {}).catch(() => {});
+  token = null;
+  try { localStorage.removeItem("retromc-bot-token"); } catch (e) {}
+  $("app").hidden = true; $("login").hidden = false;
+}
+
+let usePassword = false;
+$("lswap").onclick = () => {
+  usePassword = !usePassword;
+  $("lcodeL").hidden = usePassword; $("lpassL").hidden = !usePassword;
+  $("lswap").textContent = usePassword ? "Use a code" : "Use password";
+};
+$("login").onsubmit = async e => {
+  e.preventDefault();
+  $("lerr").textContent = "";
+  try {
+    const r = await fetch("api/login", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ name: $("lname").value, code: usePassword ? "" : $("lcode").value, password: usePassword ? $("lpass").value : "" }) });
+    const d = await r.json();
+    if (!r.ok) throw new Error(d.error || "couldn't sign in");
+    token = d.token;
+    try { localStorage.setItem("retromc-bot-token", token); } catch (e) {}
+    start();
+  } catch (err) { $("lerr").textContent = err.message; }
+};
+$("logout").onclick = () => signOut(true);
+
+// ---------------------------------------------------------------- state
+let S = null;                   // the bot's state, as the server last told it
+let A = null, nextA = null;   // the area on screen, and a newer one being drawn in the background
+let areaAt = 0, areaFor = null, lastBreakSeen = -1;
+let view = { k: 0, zoom: 2, cut: "auto", detail: 2, follow: true };
+try { Object.assign(view, JSON.parse(localStorage.getItem("retromc-bot-view") || "{}")); view.follow = true; } catch (e) {}
+const saveView = () => { try { localStorage.setItem("retromc-bot-view", JSON.stringify({ k: view.k, zoom: view.zoom, cut: view.cut === "layer" ? "auto" : view.cut, detail: view.detail, side: !!view.side, top: !!view.top, d3: !!view.d3 })); } catch (e) {} };
+
+async function pollState() {
+  try {
+    const s = await api(cam ? `state?x=${cam.x.toFixed(1)}&z=${cam.z.toFixed(1)}` : "state");   // what's around the camera
+    S = s;
+    showState();
+    const moved = !A || Math.abs(S.y - areaFor[1]) > 8;
+    const broke = S.break && S.tick - S.break.ago !== lastBreakSeen;
+    if (broke) { lastBreakSeen = S.tick - S.break.ago; spawnParticles(S.break); }
+    if (moved || broke || performance.now() - areaAt > 5000) pollArea();
+  } catch (e) { if (token) say(e.message, true); }
+}
+
+let areaBusy = false;
+// The area follows the camera: it's asked for around where the camera will be in a couple of seconds (where it is,
+// plus how it's moving), so the land ahead is drawn before it comes into view.
+let camVel = { x: 0, z: 0 }, lastCam = null;
+function areaWant() {
+  if (!cam) return null;
+  const lead = 2.5, max = 20;
+  const lx = Math.max(-max, Math.min(max, camVel.x * lead)), lz = Math.max(-max, Math.min(max, camVel.z * lead));
+  return { x: cam.x + lx, z: cam.z + lz };
+}
+function keepAreaAhead(dt) {
+  if (!cam) return;
+  if (lastCam && dt > 0) {
+    const f = 1 - Math.exp(-dt * 2);   // smoothed camera speed, blocks per second
+    camVel = { x: camVel.x + ((cam.x - lastCam.x) / dt - camVel.x) * f, z: camVel.z + ((cam.z - lastCam.z) / dt - camVel.z) * f };
+  }
+  lastCam = { x: cam.x, z: cam.z };
+  const have = nextA || A, want = areaWant();
+  if (!have || !want) return;
+  const midX = have.x0 + have.sx / 2, midZ = have.z0 + have.sz / 2;
+  const far = Math.hypot(want.x - midX, want.z - midZ) > 12;
+  const holes = have.missing > 0 && performance.now() - areaAt > 2000;   // chunks the server is still loading
+  if (far || holes) pollArea();
+}
+
+async function pollArea() {
+  if (areaBusy || performance.now() - areaAt < 900) return;
+  areaBusy = true;
+  try {
+    const want = areaWant();
+    const a = await api(want ? `area?x=${want.x.toFixed(1)}&z=${want.z.toFixed(1)}` : "area");
+    areaAt = a.fetchedAt = performance.now(); areaFor = [S ? S.x : 0, S ? S.y : 0, S ? S.z : 0];
+    const cur = nextA || A;
+    if (cur && cur.x0 === a.x0 && cur.y0 === a.y0 && cur.z0 === a.z0 && cur.dim === a.dim &&
+        cur.raw === a.blocks + a.meta + a.light) {   // nothing changed: just keep the clock in step
+      cur.time = a.time; cur.fetchedAt = a.fetchedAt;
+    } else {
+      const bin = atob(a.blocks), meta = atob(a.meta), light = atob(a.light || "");
+      a.raw = a.blocks + a.meta + a.light;
+      a.ids = new Uint8Array(bin.length); a.meta = new Uint8Array(meta.length); a.light = new Uint8Array(bin.length).fill(0xf0);
+      for (let i = 0; i < bin.length; i++) { a.ids[i] = bin.charCodeAt(i); a.meta[i] = meta.charCodeAt(i); }
+      for (let i = 0; i < light.length; i++) a.light[i] = light.charCodeAt(i);
+      a.missing = 0;   // columns in chunks the server hasn't loaded yet
+      for (let i = 0; i < a.sx * a.sz; i++) if (a.ids[i] === 254) a.missing++;
+      delete a.blocks;
+      nextA = a; terrainDirty = true;
+    }
+  } catch (e) { /* keep the old one */ }
+  areaBusy = false;
+}
+
+// ---------------------------------------------------------------- side panel
+function say(text, bad) { $("msg").textContent = text; $("msg").className = bad ? "bad" : "good"; }
+
+async function order(cmd, args) {
+  try { const r = await api("cmd", { cmd, args: args || [] }); say(r.msg); pollState(); }
+  catch (e) { say(e.message, true); }
+}
+$("spawnBtn").onclick = () => order(S && S.out ? "despawn" : "spawn");
+$("stopBtn").onclick = () => order("stop");
+$("comeBtn").onclick = () => order("come");
+$("homeBtn").onclick = () => order("deposit");
+$("collectBtn").onclick = () => order("collect");
+$("forgetDeathBtn").onclick = () => order("forgetdeath");
+$("sleepBtn").onclick = () => order("sleep");
+$("fightNowBtn").onclick = () => order(S.task && S.task.kind === "fight" ? "flee" : "attack");
+// night, when a bed can be slept in (the game's hours)
+const isNight = () => { const t = worldTime() % 24000; return t >= 12541 && t < 23458; };
+$("respawnBtn").onclick = () => {
+  if (confirm("Respawn at spawn?\n\nIt dies where it is and drops everything it carries there (the red X). " +
+              "It comes back at the world spawn. Collect items sends it back for its things, but they vanish after 5 minutes.")) order("kill");
+};
+$("defendBtn").onclick = () => order("defend", [S && S.defend ? "off" : "on"]);
+$("autoBtn").onclick = () => order("autotool", [S && S.manual ? "on" : "off"]);
+$("mineBtn").onclick = () => order("mine", [$("mineSel").value.replace(/ /g, "_"), String($("mineCount").value || 64)]);
+
+const DIMS = { 0: "Overworld", "-1": "Nether", 1: "Sky" };
+function showState() {
+  $("botName").textContent = S.name;
+  drawHearts(S.out ? S.hp : 0);
+  const st = $("status");
+  st.textContent = S.status;
+  st.className = S.out ? (S.status === "Dead" ? "bad" : "good") : "dim";
+  $("where").textContent = S.out ? `${Math.floor(S.x)} ${Math.floor(S.y)} ${Math.floor(S.z)} · ${DIMS[S.dim] || "?"}` :
+    (S.death && S.status === "Dead" ? "Its things are where it died (red X)" : "Waiting for orders");
+  $("coords").textContent = S.out ? `${Math.floor(S.x)}, ${Math.floor(S.y)}, ${Math.floor(S.z)}` : "";
+  const t = S.task;
+  $("taskBar").hidden = t.kind !== "mine";
+  if (t.kind === "mine") $("taskFill").style.width = Math.min(100, 100 * t.done / Math.max(1, t.want)) + "%";
+  $("spawnBtn").textContent = S.out ? "Call back" : S.botsOff ? "Bots are switched off" : "Send out";
+  $("spawnBtn").className = S.out || S.botsOff ? "" : "go";
+  $("spawnBtn").disabled = !S.out && S.botsOff;
+  if (S.botsOff && !S.out) { st.textContent = "An admin switched bots off for now"; st.className = "bad"; }
+  for (const id of ["stopBtn", "mineBtn", "mineSel", "mineCount", "collectBtn", "respawnBtn"]) $(id).disabled = !S.out;
+  $("forgetDeathBtn").hidden = !S.death;
+  $("fightNowBtn").hidden = !S.out;
+  $("defendBtn").hidden = !S.out || !!(S.combat && !S.combat.realtime) || S.defend === undefined;
+  $("defendBtn").textContent = "Auto-defend: " + (S.defend ? "on" : "off");
+  $("fightNowBtn").textContent = S.task && S.task.kind === "fight" ? "Stop fighting" : "Fight";
+  $("sleepBtn").hidden = !S.out || !isNight() || S.dim !== 0 || (S.task && S.task.kind === "sleep");
+  if (!(S.nearby || []).length) { $("mineBtn").disabled = true; $("mineSel").disabled = true; }
+  $("comeBtn").disabled = !S.out || !S.ownerOnline;
+  $("comeBtn").title = S.ownerOnline ? "" : "You need to be in the game";
+  $("homeBtn").disabled = !S.out || !S.home;
+  $("homeBtn").title = S.home ? "" : "Click a chest on the map (or /bot home in game) first";
+  // only what the bot could go for from here: ores it can see, trees, rock...
+  const sel = $("mineSel"), list = S.nearby || [];
+  const listKey = list.map(n => n.name + n.count + n.dist).join();
+  if (sel.dataset.key !== listKey) {
+    sel.dataset.key = listKey;
+    const keep = sel.value;
+    sel.innerHTML = "";
+    for (const n of list) {
+      const many = n.count >= 99 ? "lots" : n.count;
+      sel.add(new Option(`${n.name} · ${many}, ${n.dist} m`, n.name));
+    }
+    if (!list.length) sel.add(new Option(S.out ? "Nothing to mine nearby" : "Send it out first", ""));
+    sel.value = list.some(n => n.name === keep) ? keep : list.length ? list[0].name : "";
+  }
+  $("view").classList.toggle("nether", S.dim === -1);
+  showFight(); showChat(); showCraft(); showBuild(); showArea(); showBag(); showChest(); showStats(); showLog();
+}
+
+function drawHearts(hp) {
+  const c = $("hearts"), g = c.getContext("2d");
+  g.clearRect(0, 0, c.width, c.height);
+  const shape = ["0110110", "1221221", "1222221", "1222221", "0122210", "0012100", "0001000"];
+  for (let i = 0; i < 10; i++) {
+    const fill = hp >= 2 * (i + 1) ? 2 : hp === 2 * i + 1 ? 1 : 0;
+    shape.forEach((row, y) => [...row].forEach((ch, x) => {
+      if (ch === "0") return;
+      let col = ch === "1" ? "#000" : (fill === 2 || (fill === 1 && x < 4)) ? (y < 2 && x > 0 && x < 3 ? "#ff8a8a" : "#e01010") : "#3a2020";
+      g.fillStyle = col; g.fillRect(i * 8 + x, y + 1, 1, 1);
+    }));
+  }
+  c.style.width = (81 * 2) + "px";
+}
+
+// ---- item icons: blocks as little cubes, items as pixel shapes
+const MAT = { wood: [156,122,72], stone: [138,138,138], iron: [216,216,216], gold: [242,214,75], diamond: [95,224,216] };
+const TOOLS = { 268:["sword","wood"],269:["shovel","wood"],270:["pickaxe","wood"],271:["axe","wood"],
+  272:["sword","stone"],273:["shovel","stone"],274:["pickaxe","stone"],275:["axe","stone"],
+  267:["sword","iron"],256:["shovel","iron"],257:["pickaxe","iron"],258:["axe","iron"],
+  276:["sword","diamond"],277:["shovel","diamond"],278:["pickaxe","diamond"],279:["axe","diamond"],
+  283:["sword","gold"],284:["shovel","gold"],285:["pickaxe","gold"],286:["axe","gold"] };
+const SHAPES = {   // 8x8; h = handle (brown), m = material, x = darker material
+  pickaxe: ["0mmmmm00","m00h00m0","000h0000","000h0000","000h0000","000h0000","000h0000","00000000"],
+  shovel:  ["0000mm00","000mmmm0","0000mm00","000h0000","00h00000","0h000000","h0000000","00000000"],
+  axe:     ["000mm000","00mmmh00","00mmh000","000h0000","00h00000","0h000000","h0000000","00000000"],
+  sword:   ["000000mm","00000mxm","0000mxm0","h00mxm00","0hmxm000","00hm0000","0h0h0000","h0000000"] };
+const ITEMS = { 263:[[30,30,30],"lump"], 265:[[220,220,220],"bar"], 266:[[245,210,60],"bar"], 264:[[95,224,216],"gem"],
+  331:[[200,20,20],"dust"], 351:[[40,70,190],"dust"], 318:[[70,70,70],"lump"], 280:[[156,122,72],"stick"],
+  295:[[80,160,40],"dust"], 260:[[220,40,40],"apple"], 319:[[240,150,150],"meat"], 320:[[180,110,70],"meat"],
+  297:[[200,160,80],"bar"], 332:[[240,250,250],"ball"], 337:[[160,165,180],"ball"], 348:[[245,225,140],"dust"],
+  288:[[240,240,240],"lump"], 287:[[230,230,230],"stick"], 289:[[80,80,80],"dust"], 352:[[230,230,220],"stick"],
+  324:[[160,120,70],"door"], 330:[[200,200,205],"door"], 323:[[180,140,85],"sign"], 281:[[140,100,60],"bowl"],
+  325:[[200,200,205],"bucket"], 333:[[150,110,60],"boat"], 355:[[190,40,40],"bed"] };
+const ITEMSHAPES = {
+  door:   ["00mmmm00","00mxxm00","00mmmm00","00mxxm00","00mmxm00","00mxxm00","00mmmm00","00000000"],
+  sign:   ["mmmmmmm0","mxxxxxm0","mxxxxxm0","mmmmmmm0","000h0000","000h0000","000h0000","00000000"],
+  bowl:   ["00000000","00000000","00000000","m000000m","mmxxxxmm","0mmmmmm0","00mmmm00","00000000"],
+  bucket: ["00000000","0mxxxxm0","0m0000m0","0mmmmmm0","0mmmmmm0","00mmmm00","00mmmm00","00000000"],
+  boat:   ["00000000","00000000","m000000m","mm0000mm","mmmmmmmm","0mmmmmm0","00000000","00000000"],
+  bed:    ["00000000","00000000","wwmmmmmm","wwmmmmmm","hhhhhhhh","h000000h","00000000","00000000"],
+  lump: ["00000000","000xx000","00xmmx00","0xmmmmx0","0xmmmmx0","00xmmx00","000xx000","00000000"],
+  bar: ["00000000","00000000","000mmmm0","00mmmmx0","0mmmmxx0","0xxxxx00","00000000","00000000"],
+  gem: ["00000000","000mm000","00mmmx00","0mmmmxx0","00mmxx00","000xx000","00000000","00000000"],
+  dust: ["00000000","0m000m00","000x0000","00m00m00","0m0x0000","000m0x00","0x0000m0","00000000"],
+  stick: ["00000000","000000m0","00000m00","0000m000","000m0000","00m00000","0m000000","00000000"],
+  apple: ["0000h000","000h0000","00mmmm00","0mmmmmm0","0mmmmmx0","0mmmmxx0","00mxxx00","00000000"],
+  meat: ["00000000","00mmm000","0mmmmm00","0mmmmmx0","00mmmxx0","000xx0w0","00000ww0","00000000"],
+  ball: ["00000000","000mm000","00mmmm00","0mmmmmx0","0mmmmxx0","00mxxx00","000xx000","00000000"] };
+const shadeC = (c, f) => [Math.min(255, c[0] * f | 0), Math.min(255, c[1] * f | 0), Math.min(255, c[2] * f | 0)];
+const css = c => `rgb(${c[0]},${c[1]},${c[2]})`;
+
+function blockColour(id, meta) {
+  if (id === 35) return WOOL[meta & 15];
+  if (id === 17) return LOGS[meta % 3] || LOGS[0];
+  if (id === 255) return HIDDEN;
+  return COL[id] || OTHER;
+}
+
+// Item pictures: ProgrammerArt by deathcap (CC BY 4.0, see CREDITS.txt), in one image; where in it each item is.
+// Until it has loaded (or for anything it lacks) items are drawn from the little shapes below.
+const ATLAS = {"256":0,"257":1,"258":2,"259":3,"260":4,"261":5,"262":6,"263":7,"264":8,"265":9,"266":10,"267":11,"268":12,"269":13,"270":14,"271":15,"272":16,"273":17,"274":18,"275":19,"276":20,"277":21,"278":22,"279":23,"280":24,"281":25,"282":26,"283":27,"284":28,"285":29,"286":30,"287":31,"288":32,"289":33,"290":34,"291":35,"292":36,"293":37,"294":38,"295":39,"296":40,"297":41,"302":42,"303":43,"304":44,"305":45,"306":46,"307":47,"308":48,"309":49,"310":50,"311":51,"312":52,"313":53,"314":54,"315":55,"316":56,"317":57,"318":58,"319":59,"320":60,"321":61,"322":62,"323":63,"324":64,"325":65,"326":66,"327":67,"328":68,"329":69,"330":70,"331":71,"332":72,"333":73,"334":74,"335":75,"336":76,"337":77,"338":78,"339":79,"340":80,"341":81,"342":82,"343":83,"344":84,"345":85,"346":86,"347":87,"348":88,"349":89,"350":90,"352":91,"353":92,"354":93,"355":94,"356":95,"357":96,"358":97,"359":98,"2256":99,"2257":100,"351:0":101,"351:1":102,"351:2":103,"351:3":104,"351:4":105,"351:5":106,"351:6":107,"351:7":108,"351:8":109,"351:9":110,"351:10":111,"351:11":112,"351:12":113,"351:13":114,"351:14":115,"351:15":116};
+const atlasImg = new Image();
+atlasImg.onload = () => { iconCache.clear(); bagKey = craftKey = hotbarKey = chestKey = ""; if (S) showState(); };
+atlasImg.src = "items.png";
+function iconCanvas(id, meta) {
+  const at = id >= 256 && atlasImg.complete && atlasImg.naturalWidth ? ATLAS[id === 351 ? "351:" + (meta & 15) : id] : undefined;
+  if (at !== undefined) {   // 16 x 16 in an 18 x 18 slot, like the game's
+    const c = document.createElement("canvas"); c.width = c.height = 18;
+    c.getContext("2d").drawImage(atlasImg, (at % 16) * 16, Math.floor(at / 16) * 16, 16, 16, 1, 1, 16, 16);
+    return c;
+  }
+  const c = document.createElement("canvas"); c.width = c.height = id < 256 ? 16 : 20;   // items get a margin, like the game's
+  const g = c.getContext("2d");
+  if (id >= 256) g.translate(2, 2);
+  const px = (x, y, col) => { g.fillStyle = css(col); g.fillRect(x, y, 1, 1); };
+  if (id < 256) {             // a little cube: top rhombus, left and right sides
+    const base = blockColour(id, meta), ore = ORE[id];
+    // corners: top (8,0), left (0,4), right (16,4), middle (8,8), bottom (8,16)
+    for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+      const cx = x + 0.5, cy = y + 0.5;
+      let col = null, side = 0;
+      if (Math.abs(cx - 8) / 8 + Math.abs(cy - 4) / 4 <= 1) col = base;
+      else if (cx < 8 && cy >= 4 + cx / 2 && cy <= 12 + cx / 2) { col = shadeC(base, 0.7); side = 1; }
+      else if (cx >= 8 && cy >= 8 - (cx - 8) / 2 && cy <= 16 - (cx - 8) / 2) { col = shadeC(base, 0.86); side = 2; }
+      if (!col) continue;
+      if (id === 2 && side) col = shadeC(cy < (side === 1 ? 7 + cx / 2 : 11 - (cx - 8) / 2) ? COL[2] : COL[3], side === 1 ? .7 : .86);
+      if (ore && ((x * 7 + y * 13) % 11 === 0)) col = ore;
+      const n = 0.92 + ((x * 31 + y * 17 + id) % 7) * 0.025;
+      px(x, y, shadeC(col, n));
+    }
+    return c;
+  }
+  const t = TOOLS[id], it = ITEMS[id];
+  let shape, mat;
+  if (t) { shape = SHAPES[t[0]]; mat = MAT[t[1]]; }
+  else if (it) { shape = ITEMSHAPES[it[1]]; mat = it[0]; if (id === 351 && meta !== 4) mat = [180, 180, 180]; }
+  else { shape = ["mmmmmmmm","m000000m","m00mm00m","m0000m0m","m000m00m","m000000m","m000m00m","mmmmmmmm"]; mat = [170,170,170]; }
+  // a dark outline first (like the game's item icons), so a grey stone head still shows on a grey slot
+  const filled = (x, y) => y >= 0 && y < 8 && x >= 0 && x < 8 && shape[y][x] !== "0";
+  g.fillStyle = "#1e1b1b";
+  for (let y = 0; y < 8; y++) for (let x = 0; x < 8; x++)
+    if (!filled(x, y) && (filled(x - 1, y) || filled(x + 1, y) || filled(x, y - 1) || filled(x, y + 1))) g.fillRect(x * 2, y * 2, 2, 2);
+  shape.forEach((row, y) => [...row].forEach((ch, x) => {
+    const col = ch === "m" ? mat : ch === "x" ? shadeC(mat, .65) : ch === "h" ? [104,78,44] : ch === "w" ? [240,240,230] : null;
+    if (col) { g.fillStyle = css(col); g.fillRect(x * 2, y * 2, 2, 2); }
+  }));
+  return c;
+}
+
+const iconCache = new Map();
+function icon(id, meta) {
+  const k = id + ":" + meta;
+  if (!iconCache.has(k)) iconCache.set(k, iconCanvas(id, meta));
+  const src = iconCache.get(k), c = document.createElement("canvas");
+  c.width = c.height = src.width; c.getContext("2d").drawImage(src, 0, 0);
+  return c;
+}
+
+let bagKey = "", picked = null, moving = null;   // picked: the slot the menu is for; moving: waiting for a target
+function pickSlot(i) {
+  if (moving !== null) {                         // "Move": this click is the target
+    const from = moving; moving = null;
+    if (from !== i) order("swap", [String(from), String(i)]);
+    picked = null; bagKey = ""; showBag(); return;
+  }
+  const it = S.items.find(x => x.slot === i);
+  picked = it && picked !== i ? i : null;
+  bagKey = ""; showBag();
+}
+$("holdBtn").onclick = () => { if (picked !== null) order("hold", [String(picked)]); picked = null; bagKey = ""; showBag(); };
+$("eatSlotBtn").onclick = () => { if (picked !== null) order("eat", [String(picked)]); picked = null; bagKey = ""; showBag(); };
+$("storeBtn").onclick = () => { if (picked !== null) order("store", [String(picked)]); picked = null; bagKey = ""; showBag(); };
+$("dropBtn").onclick = () => { if (picked !== null) order("drop", [String(picked)]); picked = null; bagKey = ""; showBag(); };
+$("moveBtn").onclick = () => { moving = picked; bagKey = ""; showBag(); };
+// the home chest: what's in it, and fetching a stack (it walks home for it)
+let chestKey = "", chestPicked = null, chestMoving = null;
+$("chestMoveBtn").onclick = () => { chestMoving = chestPicked; chestKey = ""; showChest(); };
+function chestSlot(i, has) {
+  if (chestMoving !== null) {                    // "Move": this click is where it goes
+    const from = chestMoving; chestMoving = chestPicked = null; chestKey = "";
+    if (from !== i) order("chestmove", [String(from), String(i)]);
+    showChest(); return;
+  }
+  chestPicked = has && chestPicked !== i ? i : null; chestKey = ""; showChest();
+}
+$("fetchBtn").onclick = () => { if (chestPicked !== null) order("fetch", [String(chestPicked)]); chestPicked = null; chestKey = ""; showChest(); };
+function slotDiv(it, onclick) {
+  const d = document.createElement("div"); d.className = "slot";
+  if (it) {
+    d.appendChild(icon(it.id, it.meta));
+    d.title = it.name + (it.maxDur ? ` (${it.maxDur - it.meta}/${it.maxDur})` : "");
+    if (it.count > 1) { const b = document.createElement("b"); b.textContent = it.count; d.appendChild(b); }
+    if (it.maxDur && it.meta > 0) {
+      const left = 1 - it.meta / it.maxDur, dur = document.createElement("div"); dur.className = "dur";
+      dur.innerHTML = `<i style="width:${left * 100}%;background:hsl(${left * 120},90%,50%)"></i>`; d.appendChild(dur);
+    }
+  }
+  if (onclick) d.onclick = onclick;
+  return d;
+}
+// ---- building: draw a plan on the map (ghost blocks), then tell the bot to build it with what's in its bag
+let plan = new Map(), planVer = -1, planDirty = false, planTimer = null, planLoading = false;
+let buildMode = false, buildTool = "place", hotbarKey = "";
+// what a click plans: the block in the bot's hand, so you build from its hotbar
+function heldBlock() { const it = S.out && S.items.find(x => x.slot === S.held); return it && it.place ? it : null; }
+const pkey = (x, y, z) => x + "," + y + "," + z;
+async function loadPlan() {
+  if (planLoading) return;
+  planLoading = true;
+  try {
+    const r = await api("plan");
+    if (!planDirty) {
+      plan = new Map(r.blocks.map(b => [pkey(b[0], b[1], b[2]), { x: b[0], y: b[1], z: b[2], id: b[3], m: b[4] || 0 }]));
+      planVer = r.ver; urgentRaster = true; terrainDirty = true;
+    }
+  } catch (e) {}
+  planLoading = false;
+}
+function savePlanSoon() {   // edits draw at once; the plan goes to the server a moment after the last click
+  planDirty = true;
+  clearTimeout(planTimer);
+  planTimer = setTimeout(async () => {
+    try { const r = await api("plan", { blocks: [...plan.values()].map(b => [b.x, b.y, b.z, b.id, b.m || 0]) }); planVer = r.ver; planDirty = false; }
+    catch (e) { say(e.message, true); }
+  }, 600);
+}
+function setTool(t) {
+  buildTool = t;
+  for (const n of ["place", "fill", "erase"]) $("tool" + n[0].toUpperCase() + n.slice(1)).setAttribute("aria-pressed", t === n);
+}
+$("toolFill").onclick = () => setTool("fill");
+$("toolRect").onclick = () => { rectMode = !rectMode; $("toolRect").setAttribute("aria-pressed", rectMode); };
+$("toolPlace").onclick = () => setTool("place");
+$("toolErase").onclick = () => setTool("erase");
+$("buildBtn").onclick = () => {
+  buildMode = !buildMode;
+  if (buildMode && areaMode) setAreaMode(false);
+  $("buildBtn").setAttribute("aria-pressed", buildMode);
+  $("buildBar").hidden = !buildMode;
+  $("view").classList.toggle("building", buildMode);
+  $("menu").hidden = true;
+};
+let clearedPlan = null, undoTimer = null;
+$("planClear").onclick = () => {   // no question first: an Undo button for a while instead
+  if (!plan.size) return;
+  clearedPlan = plan; plan = new Map(); urgentRaster = true; terrainDirty = true; savePlanSoon(); showBuild();
+  $("planUndo").hidden = false;
+  clearTimeout(undoTimer); undoTimer = setTimeout(() => { $("planUndo").hidden = true; clearedPlan = null; }, 15000);
+};
+$("planUndo").onclick = () => {
+  if (clearedPlan) { plan = clearedPlan; clearedPlan = null; urgentRaster = true; terrainDirty = true; savePlanSoon(); showBuild(); }
+  $("planUndo").hidden = true;
+};
+$("buildGo").onclick = () => order("build");
+function showBuild() {
+  const B = S.build;
+  if (!B) return;
+  if (B.ver !== planVer && !planDirty) loadPlan();
+  // its hotbar: click a slot and it holds that; what it holds is what you plan
+  const bar = S.items.filter(it => it.slot >= 36), key = JSON.stringify([bar, S.held, S.out]);
+  if (key !== hotbarKey) {
+    hotbarKey = key;
+    const hb = $("hotbar"); hb.innerHTML = "";
+    for (let i = 36; i <= 44; i++) {
+      const it = bar.find(x => x.slot === i), d = document.createElement("div");
+      d.className = "pal" + (i === S.held ? " sel" : "") + (it && !it.place ? " none" : "");
+      if (it) {
+        d.title = it.name + (it.place ? "" : " (not a block it can put down)");
+        d.appendChild(icon(it.id, it.meta));
+        if (it.count > 1) { const b = document.createElement("b"); b.textContent = it.count; d.appendChild(b); }
+      }
+      if (S.out) d.onclick = () => { if (i !== S.held) order("hold", [String(i)]); if (buildTool === "erase") setTool("place"); };
+      hb.appendChild(d);
+    }
+    const held = S.out && S.items.find(x => x.slot === S.held), hb2 = heldBlock();
+    $("holding").textContent = !S.out ? "Send it out to build."
+      : hb2 ? `Planning ${hb2.name} (it has ${S.items.filter(x => x.id === hb2.id).reduce((a, x) => a + x.count, 0)}).`
+      : held ? `It's holding ${held.name}, which isn't a block: pick one in its hotbar (or Hold one from the bag).`
+      : "Its hand is empty: pick a block in its hotbar (or Hold one from the bag).";
+  }
+  const needs = (B.needs || []).map(n => `${n.count} ${n.name}` + (n.slot < n.count ? ` (has ${n.slot})` : " ✓")).join(", ");
+  $("buildInfo").textContent = plan.size
+    ? `${plan.size} planned, ${B.left} still to do${B.remove ? ` (${B.remove} to take away)` : ""}${needs ? ": " + needs : ""}. Right-click (or Erase): unplan a block, or mark a real one to take away.`
+    : view.d3 ? "3D: drag to look, the wheel (or + −, or a pinch) zooms to where you point, W A S D to fly (Space / Q up and down, Ctrl faster, F back to the bot). Click a block's side to plan a block there, on planned ones too; right-click (or Erase) takes one away or marks a real block to be mined. Shift + drag (or Box) drags a rectangle on that layer, then the wheel or ▲ ▼ makes it taller or deeper. Nothing is built until you press Build it."
+    : "Click a block's side to plan a block there. Fill plans a hole full, from the bottom. Right-click (or Erase) takes one away, or marks a real block to be mined. Shift + drag (or Rectangle) marks a rectangle; ▼ ▲ (or Page Down / Up) slice the map a layer at a time. Nothing is built until you press Build it.";
+  $("buildGo").disabled = !S.out || !B.left;
+}
+// where a click at (mx, my) would put a block (or which planned one it would take away)
+function buildTarget(mx, my, erase) {
+  if (!T || mx < 0 || my < 0 || mx >= T.W || my >= T.H) return null;
+  const q = my * T.W + mx, p = T.pick[q];
+  if (p < 0) return null;
+  const a = T.area, isGhost = (p & GHOST) !== 0, idx = p & (GHOST - 1);
+  const x = idx % a.sx + a.x0, z = Math.floor(idx / a.sx) % a.sz + a.z0, y = Math.floor(idx / (a.sx * a.sz)) + a.y0;
+  if (!erase && !heldBlock()) return null;   // nothing in its hand to plan
+  if (erase) {
+    if (isGhost || (plan.get(pkey(x, y, z)) || {}).id === 0) return { x, y, z, erase: true };   // unplan it
+    const id = a.ids[idx];
+    if (CLEAR[id] && !SMALL.has(id) || id === 254 || id === 7) return null;
+    return { x, y, z, remove: true };   // (unexplored rock too: it digs in blind, like a player)   // a real block: mark it to take away
+  }
+  const n = T.normals[T.info[q] >> 8 & 3];
+  const t = { x: x + n[0], y: y + n[1], z: z + n[2] };
+  const lx = t.x - a.x0, ly = t.y - a.y0, lz = t.z - a.z0;
+  if (lx < 0 || lz < 0 || ly < 0 || lx >= a.sx || lz >= a.sz || ly >= a.sy || t.y < 1 || t.y > 126) return null;
+  const here = a.ids[(ly * a.sz + lz) * a.sx + lx];
+  const open = id => id === 0 || SMALL.has(id) || WATER.has(id);
+  if (!open(here)) return null;
+  if (buildTool === "fill") {   // and every empty block under it, down to the floor of the hole
+    t.cells = [{ x: t.x, y: t.y, z: t.z }];
+    for (let y = ly - 1; y >= 0 && t.y - (ly - y) >= 1 && t.cells.length < 32 && open(a.ids[(y * a.sz + lz) * a.sx + lx]); y--)
+      t.cells.push({ x: t.x, y: t.y - (ly - y), z: t.z });
+  }
+  return t;
+}
+let hover = null, pointed = null, selected = null;   // pointed: the block under the pointer; selected: the one clicked
+let placeAt = null;   // outside building: where a right-click would put the block it holds
+function placeTarget(mx, my) {   // (on the map: against the side you point at, like the Place tool)
+  const keep = buildTool; buildTool = "place";
+  const t = buildTarget(mx, my, false);
+  buildTool = keep;
+  return t;
+}
+// something solid next to t to put the block against (a single block can't float)
+function supported(t) {
+  if (!t) return null;
+  for (const [dx, dy, dz] of [[0, -1, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1], [0, 1, 0]]) {
+    const i = areaIdx(t.x + dx, t.y + dy, t.z + dz);
+    if (i >= 0 && !CLEAR[A.ids[i]] && !WATER.has(A.ids[i]) && A.ids[i] !== 254) return t;
+  }
+  return null;
+}
+function placeNow(t) {
+  if (!t) { say(heldBlock() ? "It can't put a block there" : "It isn't holding a block: pick one in the bag (Hold)", true); return; }
+  order("place", [String(t.x), String(t.y), String(t.z)]);
+}
+function blockAtPixel(mx, my) {
+  if (!T || mx < 0 || my < 0 || mx >= T.W || my >= T.H) return null;
+  const p = T.pick[my * T.W + mx];
+  if (p < 0) return null;
+  const a = T.area, idx = p & (GHOST - 1);
+  return { x: idx % a.sx + a.x0, z: Math.floor(idx / a.sx) % a.sz + a.z0, y: Math.floor(idx / (a.sx * a.sz)) + a.y0 };
+}
+$("view").addEventListener("pointermove", e => {   // ($("view"): viewEl is set up further down)
+  if (view.top) {
+    const cell = drag ? null : topCellAt(e);
+    pointed = !buildMode && cell && cell.top && S && S.out ? { x: cell.x, y: cell.top.y, z: cell.z } : null;
+    placeAt = pointed && heldBlock() ? supported(cellAction({ x: cell.x, y: cell.top.y + 1, z: cell.z }, false)) : null;
+    if (!drag) hover = buildMode && cell ? topTarget(cell, buildTool === "erase" || (e.buttons & 2) !== 0) : null;
+    return;
+  }
+  if (view.side) {
+    const cell = drag ? null : sideCellAt(e);
+    pointed = !buildMode && cell && cell.i >= 0 && S && S.out ? cell.w : null;
+    placeAt = pointed && heldBlock() ? supported(cellAction(cell.w, false)) : null;
+    if (!drag) hover = buildMode && cell ? sideTarget(cell, buildTool === "erase" || (e.buttons & 2) !== 0) : null;
+    return;
+  }
+  const r = $("view").getBoundingClientRect();
+  const mx = Math.floor((e.clientX - r.left - lastTx) / view.zoom), my = Math.floor((e.clientY - r.top - lastTy) / view.zoom);
+  pointed = !buildMode && !drag && S && S.out ? blockAtPixel(mx, my) : null;
+  placeAt = pointed && heldBlock() ? supported(placeTarget(mx, my)) : null;
+  if (!buildMode || drag || !T) { hover = null; return; }
+  hover = buildTarget(mx, my, buildTool === "erase" || (e.buttons & 2) !== 0);
+});
+$("view").addEventListener("pointerleave", () => { hover = null; pointed = null; placeAt = null; });
+
+// Shift + drag while building marks a whole rectangle on one layer (like designating in Dwarf Fortress): to dig
+// out (Erase / right button) or to fill with what it holds. The rectangle stays at the layer where you started.
+function screenToCell(mx, my, y) {   // the column under (mx, my) at area height y (on the top of that layer's blocks)
+  const s = T.s, X = (mx - T.offX - 2 * s) / (2 * s), Y = (my - T.offY + 2 * s * y - s) / s;
+  const u = Math.round((X + Y) / 2), v = Math.round((Y - X) / 2);
+  if (u < 0 || v < 0 || u >= T.N || v >= T.N) return null;
+  const [x, z] = unturn(u, v, T.N);
+  return { x: x + T.area.x0, z: z + T.area.z0 };
+}
+function rectCells(start, mx, my, erase) {
+  const a = T.area, end = screenToCell(mx, my, start.y - a.y0 - (erase ? 0 : 1));
+  if (!end) return [];
+  const cells = [], hb = heldBlock(), y = start.y, ly = y - a.y0;
+  for (let x = Math.min(start.x, end.x); x <= Math.max(start.x, end.x); x++)
+    for (let z = Math.min(start.z, end.z); z <= Math.max(start.z, end.z); z++) {
+      const lx = x - a.x0, lz = z - a.z0;
+      if (lx < 0 || lz < 0 || lx >= a.sx || lz >= a.sz || cells.length >= 1024) continue;
+      const id = a.ids[(ly * a.sz + lz) * a.sx + lx], planned = plan.get(pkey(x, y, z));
+      if (erase) {
+        if (planned && planned.id) cells.push({ x, y, z, erase: true });
+        else if ((!CLEAR[id] || SMALL.has(id)) && id !== 254 && id !== 7) cells.push({ x, y, z, remove: true });
+      } else if (hb && (id === 0 || SMALL.has(id) || WATER.has(id))) cells.push({ x, y, z });
+    }
+  return cells;
+}
+function applyRect(cells) {
+  const hb = heldBlock();
+  if (plan.size + cells.length > 4096) { say("A plan can have at most 4096 blocks", true); return; }
+  for (const c of cells) {
+    if (c.erase) plan.delete(pkey(c.x, c.y, c.z));
+    else if (c.remove) plan.set(pkey(c.x, c.y, c.z), { x: c.x, y: c.y, z: c.z, id: 0 });
+    else if (hb) plan.set(pkey(c.x, c.y, c.z), { x: c.x, y: c.y, z: c.z, id: hb.id, m: hb.meta & 15 });
+  }
+  urgentRaster = true; terrainDirty = true;
+  savePlanSoon(); showBuild();
+}
+
+// a click on the map while building: a block against the side you clicked, or away with the one you clicked
+function buildClick(mx, my, erase) { applyTarget(buildTarget(mx, my, erase)); }   // exactly what the preview showed
+function applyTarget(t) {
+  if (!t) return;
+  if (t.erase) plan.delete(pkey(t.x, t.y, t.z));
+  else if (t.remove) plan.set(pkey(t.x, t.y, t.z), { x: t.x, y: t.y, z: t.z, id: 0 });
+  else {
+    const cells = t.cells || [t], hb = heldBlock();
+    if (!hb) return;
+    if (plan.size + cells.length > 4096) { say("A plan can have at most 4096 blocks", true); return; }
+    for (const c of cells) plan.set(pkey(c.x, c.y, c.z), { x: c.x, y: c.y, z: c.z, id: hb.id, m: hb.meta & 15 });
+  }
+  urgentRaster = true; terrainDirty = true;
+  savePlanSoon(); showBuild();
+}
+
+// ---- crafting: what it can make from its bag right now first
+let craftKey = "", craftAll = false, touchCraft = null;
+// what the last press on the page was made with (a phone's finger works a bit differently: no hover, no right button)
+let lastPointer = "mouse";
+document.addEventListener("pointerdown", e => { lastPointer = e.pointerType || "mouse"; }, true);
+// a finger held on el for half a second does fn (instead of the click)
+function onHold(el, fn) {
+  let t = null;
+  el.addEventListener("pointerdown", e => {
+    if (e.pointerType === "mouse") return;
+    t = setTimeout(() => { t = "done"; if (navigator.vibrate) navigator.vibrate(15); fn(); }, 500);
+  });
+  const stop = () => { if (t !== "done") clearTimeout(t); };
+  el.addEventListener("pointerup", stop); el.addEventListener("pointerleave", stop); el.addEventListener("pointercancel", stop);
+  el.addEventListener("click", e => { if (t === "done") { t = null; e.stopImmediatePropagation(); e.preventDefault(); } }, true);
+}
+$("craftAll").onclick = () => { craftAll = !craftAll; $("craftAll").setAttribute("aria-pressed", craftAll); $("craftAll").textContent = craftAll ? "Only what it can" : "Show all"; craftKey = ""; showCraft(); };
+function showCraft() {
+  const list = (S.recipes || []).slice().sort((a, b) => (b.can > 0) - (a.can > 0) || a.name.localeCompare(b.name));
+  const shown = craftAll ? list : list.filter(r => r.can > 0);
+  const key = JSON.stringify([shown, S.out, S.tableNear, S.furnaceNear, S.smelts]);
+  if (key === craftKey) return;
+  craftKey = key;
+  const box = $("recipes"); box.innerHTML = "";
+  if (!S.out) { $("craftName").textContent = "Send it out to craft."; $("smeltHead").hidden = true; $("smelts").innerHTML = ""; return; }
+  $("craftName").textContent = shown.length ? "\u00a0" : "Nothing to make from its bag yet: logs make planks.";
+  // like the game's recipe book: just the things, the name when you point at one
+  const hasTable = S.tableNear || S.items.some(x => x.id === 58);
+  for (const r of shown) {
+    const ok = r.can > 0 && (!r.table || hasTable);
+    const name = () => $("craftName").textContent = r.name[0].toUpperCase() + r.name.slice(1) + (r.count > 1 ? " ×" + r.count : "") + (touchCraft === r.key ? " · tap again to craft, hold for all" : "");
+    const d = slotDiv({ id: r.id, meta: 0, count: r.count, name: r.name }, () => {
+      if (lastPointer !== "mouse" && touchCraft !== r.key) { touchCraft = r.key; craftKey = ""; showCraft(); name(); return; }   // on a phone: the first tap says what it is
+      if (ok) order("craft", [r.key, "1"]);
+    });
+    if (!ok) d.classList.add("no");
+    if (touchCraft === r.key) d.classList.add("picked");
+    d.title = "";
+    d.onmouseenter = name;
+    d.onmouseleave = () => $("craftName").textContent = "\u00a0";
+    d.oncontextmenu = e => { e.preventDefault(); if (ok) order("craft", [r.key, String(r.can)]); };   // as many as it can
+    onHold(d, () => { if (ok) order("craft", [r.key, String(r.can)]); });
+    box.appendChild(d);
+  }
+  showSmelt();
+}
+// smelting: what in its bag a furnace turns into something else (click: all it has fuel for)
+function showSmelt() {
+  const list = S.out ? S.smelts || [] : [], box = $("smelts"); box.innerHTML = "";
+  $("smeltHead").hidden = !list.length;
+  const hasFurnace = S.furnaceNear || S.items.some(x => x.id === 61);
+  for (const sm of list) {
+    const ok = sm.can > 0 && hasFurnace;
+    const d = slotDiv({ id: sm.outId, meta: 0, count: Math.min(sm.can, sm.count), name: sm.outName }, ok ? () => order("smelt", [String(sm.id), String(sm.can)]) : null);
+    if (!ok) d.classList.add("no");
+    d.title = "";
+    d.onmouseenter = () => $("craftName").textContent = sm.outName[0].toUpperCase() + sm.outName.slice(1) + (!sm.can ? " (needs fuel)" : !hasFurnace ? " (needs a furnace)" : "");
+    d.onmouseleave = () => $("craftName").textContent = "\u00a0";
+    box.appendChild(d);
+  }
+}
+
+// ---- fights: true turns. On its turn the bot waits for your choice (while this page is open)
+let fightTarget = 0, fightKey = "", turnAlerted = false, turnDeadline = null;
+// the time left to choose, drained every frame (the state only comes a few times a second)
+function drainTurnBar() {
+  const bar = $("turnBar");
+  if (!turnDeadline || !S || !S.combat) { if (!bar.hidden) bar.hidden = true; return; }
+  const left = Math.max(0, (turnDeadline.at - performance.now()) / 1000);
+  bar.hidden = false;
+  bar.firstChild.style.width = (100 * left / turnDeadline.total).toFixed(1) + "%";
+  bar.classList.toggle("late", left <= 5);
+  $("fightTurn").textContent = `Your turn · ${Math.ceil(left)}s`;
+}
+async function fight(kind) {
+  try { await api("cmd", { cmd: "fight", args: fightTarget ? [kind, String(fightTarget)] : [kind] }); pollState(); }
+  catch (e) { say(e.message, true); }
+}
+$("lightBtn").onclick = () => fight("light");
+$("heavyBtn").onclick = () => fight("heavy");
+$("fleeBtn").onclick = () => fight("flee");
+$("eatBtn").onclick = () => fight("eat");
+function showFight() {
+  const c = S.combat;
+  $("fightPanel").hidden = !c;
+  if (!c) { fightTarget = 0; turnAlerted = false; return; }
+  if (!c.enemies.some(e => e.id === fightTarget)) fightTarget = c.enemies.length ? c.enemies[0].id : 0;
+  const rt = !!c.realtime;
+  $("fightPanel").classList.toggle("rt", rt);
+  $("fightTitle").textContent = c.over ? "Fight over" : rt ? (S.task && S.task.kind === "fight" ? "Fighting" : "Monsters close") : "Fight!";
+  $("fightLog").hidden = rt;
+  const t = $("fightTurn");
+  t.className = c.yourTurn ? "mine" : "dim";
+  t.textContent = rt ? (S.defend || (S.task && S.task.kind === "fight") ? "" : "auto-defend is off") : c.over ? "" : c.yourTurn ? (c.waiting ? `Your turn · ${Math.ceil(c.left)}s` : `Your turn: ${c.chosen || "..."}`) : `${c.turn}'s turn`;
+  turnDeadline = c.waiting && !c.over && !rt ? { at: performance.now() + c.left * 1000, total: c.total || 30 } : null;
+  for (const id of ["lightBtn", "heavyBtn", "fleeBtn"]) $(id).disabled = c.over || !S.out;
+  $("eatBtn").disabled = c.over || !S.out || !S.items.some(x => FOOD[x.id]) || S.hp >= 20;
+  $("fightBtns").hidden = c.over || rt;
+  // let you know it's your turn when the page is in the background
+  if (c.waiting && !turnAlerted && document.hidden) { turnAlerted = true; document.title = "⚔ Your turn! " + baseTitle; }
+  if (!c.waiting) turnAlerted = false;
+  const key = JSON.stringify([c.enemies, fightTarget, c.log, rt]);
+  if (key === fightKey) return;
+  fightKey = key;
+  const box = $("enemies"); box.innerHTML = "";
+  for (const e of c.enemies) {
+    const d = document.createElement("div");
+    d.className = "enemy" + ((rt ? e.turn : e.id === fightTarget) ? " sel" : "") + (e.turn ? " turn" : "");
+    d.innerHTML = `<span class="nm"></span><span class="dim">${e.hp}/${e.max} · ${e.dist} m</span><div class="hpbar"><i style="width:${100 * e.hp / e.max}%"></i></div>`;
+    d.querySelector(".nm").textContent = e.name;
+    d.title = rt ? "Click to go after this one" : "Click to aim at this one";
+    d.onclick = rt ? () => order("attack", [String(e.id)]) : () => { fightTarget = e.id; fightKey = ""; showFight(); };
+    box.appendChild(d);
+  }
+  const log = $("fightLog"); log.innerHTML = "";
+  for (const l of c.log) { const li = document.createElement("li"); li.textContent = l;
+    if (/beat|won/.test(l)) li.className = "good"; else if (/hit it|hit you|explodes|broke/.test(l)) li.className = "bad"; log.appendChild(li); }
+  log.scrollTop = log.scrollHeight;
+}
+
+// ---- chat: what's said in game (and joins, leaves, deaths, Discord); you can answer from here
+let chatSeen = 0, unread = 0;
+const baseTitle = document.title;
+function showChat() {
+  const on = S.online || [];
+  $("online").textContent = on.length ? `${on.length} in game` : "nobody in game";
+  $("online").title = on.join(", ");
+  const lines = S.chat || [];
+  const fresh = lines.filter(l => l.id > chatSeen);
+  if (!fresh.length) return;
+  const log = $("chatLog"), atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 30;
+  const me = (S.owner || "").toLowerCase();
+  for (const l of fresh) {
+    const li = document.createElement("li");
+    const t = document.createElement("span"); t.className = "t";
+    t.textContent = new Date(l.time * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", hour12: false });
+    li.appendChild(t);
+    if (l.event) { const m = document.createElement("span"); m.className = "ev"; m.textContent = l.msg; li.appendChild(m); }
+    else {
+      const who = document.createElement("span"); who.className = "who"; who.textContent = `<${l.name}> `;
+      const m = document.createElement("span"); m.textContent = l.msg;
+      li.append(who, m);
+      if (l.name.endsWith(" (web)")) li.classList.add("web");
+      if (me && l.msg.toLowerCase().includes(me) && !l.name.toLowerCase().startsWith(me)) li.classList.add("me");   // someone mentions you
+    }
+    log.appendChild(li);
+    if (chatSeen && document.hidden && !l.name.toLowerCase().startsWith(me)) unread++;
+  }
+  while (log.children.length > 80) log.firstChild.remove();
+  if (atBottom || !chatSeen) log.scrollTop = log.scrollHeight;
+  chatSeen = fresh[fresh.length - 1].id;
+  document.title = unread ? `(${unread}) ${baseTitle}` : baseTitle;
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { unread = 0; document.title = baseTitle; } });
+$("chatForm").onsubmit = async e => {
+  e.preventDefault();
+  const msg = $("chatIn").value.trim();
+  if (!msg) return;
+  $("chatErr").textContent = "";
+  try { await api("cmd", { cmd: "say", args: [msg] }); $("chatIn").value = ""; pollState(); }
+  catch (err) { $("chatErr").textContent = err.message; }
+};
+
+function showChest() {
+  $("homePanel").hidden = !S.home;
+  if (!S.home) return;
+  const key = JSON.stringify([S.homeItems, S.homeSize, S.homeTrusted, S.out, chestPicked, chestMoving]);
+  if (key === chestKey) return;
+  chestKey = key;
+  const box = $("chest"); box.innerHTML = "";
+  const items = new Map((S.homeItems || []).map(it => [it.slot, it]));
+  const canTake = S.out && S.homeTrusted;
+  $("chestLock").hidden = !!S.homeTrusted;
+  for (let i = 0; i < (S.homeSize || 27); i++) {   // (a stack can be picked even when it may not take it: the menu then says why)
+    const it = items.get(i), d = slotDiv(it, () => chestSlot(i, !!it));
+    if (i === chestPicked || i === chestMoving) d.classList.add("picked");
+    if (S.homeTrusted) {   // drag a stack onto another slot to move it
+      if (it) { d.draggable = true; d.ondragstart = e => { e.dataTransfer.setData("text/plain", "chest:" + i); e.dataTransfer.effectAllowed = "move"; }; }
+      d.ondragover = e => { e.preventDefault(); d.classList.add("over"); };
+      d.ondragleave = () => d.classList.remove("over");
+      d.ondrop = e => {
+        e.preventDefault(); d.classList.remove("over");
+        const m = /^chest:(\d+)$/.exec(e.dataTransfer.getData("text/plain"));
+        if (m && +m[1] !== i) order("chestmove", [m[1], String(i)]);
+      };
+    }
+    box.appendChild(d);
+  }
+  box.hidden = !S.homeItems;
+  const it = chestPicked !== null && items.get(chestPicked);
+  $("chestMenu").hidden = !it;
+  if (it) $("chestName").textContent = chestMoving !== null ? `Moving ${it.name}: click where it goes` : it.name + (canTake ? "" : !S.homeTrusted ? " · it's in someone else's claim" : " · send it out to fetch it");
+  $("fetchBtn").disabled = !canTake;
+  $("chestMoveBtn").disabled = !S.homeTrusted || chestMoving !== null;
+  if (chestMoving !== null) $("chestMenu").hidden = false;
+  $("chestHint").textContent = !S.homeItems ? "The chest is far away (not loaded), so its contents aren't shown."
+    : !S.homeTrusted ? "This chest is in someone else's claim now: it only unloads here."
+    : !S.out ? "Send it out to fetch things. Drag a stack onto another slot (or pick it and press Move) to rearrange the chest."
+    : "Click a stack to fetch it or move it (or drag it onto another slot). It also comes here for a tool by itself when a job needs one.";
+}
+
+function showBag() {
+  const key = JSON.stringify([S.items, S.held, S.out, picked, moving, S.manual, !!S.home, S.hp >= 20]);
+  if (key === bagKey) return;
+  bagKey = key;
+  $("autoBtn").textContent = "Auto tools: " + (S.manual ? "off" : "on");
+  $("autoBtn").setAttribute("aria-pressed", S.manual ? "false" : "true");
+  $("autoBtn").disabled = !S.out;
+  const bag = $("bag"); bag.innerHTML = "";
+  const bySlot = new Map(S.items.map(it => [it.slot, it]));
+  const slot = i => {
+    const d = document.createElement("div"); d.className = "slot";
+    const it = bySlot.get(i);
+    if (i === S.held && S.out) d.classList.add("held");
+    if (i === picked || i === moving) d.classList.add("picked");
+    if (it) {
+      d.appendChild(icon(it.id, it.meta));
+      d.title = it.name + (it.maxDur ? ` (${it.maxDur - it.meta}/${it.maxDur})` : "") + (i === S.held ? " - in its hand" : "");
+      if (it.count > 1) { const b = document.createElement("b"); b.textContent = it.count; d.appendChild(b); }
+      if (it.maxDur && it.meta > 0) {
+        const left = 1 - it.meta / it.maxDur, dur = document.createElement("div"); dur.className = "dur";
+        dur.innerHTML = `<i style="width:${left * 100}%;background:hsl(${left * 120},90%,50%)"></i>`; d.appendChild(dur);
+      }
+    }
+    if (S.out) {
+      d.onclick = () => pickSlot(i);
+      if (it) {
+        d.draggable = true;
+        d.ondragstart = e => { e.dataTransfer.setData("text/plain", String(i)); e.dataTransfer.effectAllowed = "move"; };
+      }
+      d.ondragover = e => { e.preventDefault(); d.classList.add("over"); };
+      d.ondragleave = () => d.classList.remove("over");
+      d.ondrop = e => {
+        e.preventDefault(); d.classList.remove("over");
+        const from = +e.dataTransfer.getData("text/plain");
+        if (from && from !== i) order("swap", [String(from), String(i)]);
+      };
+    }
+    bag.appendChild(d);
+  };
+  for (let i = 9; i <= 35; i++) slot(i);
+  const gap = document.createElement("div"); gap.className = "hotgap"; bag.appendChild(gap);
+  for (let i = 36; i <= 44; i++) slot(i);
+  const it = picked !== null && bySlot.get(picked);
+  $("slotMenu").hidden = !it || moving !== null;
+  if (it) $("slotName").textContent = it.name + (picked === S.held ? " (in its hand)" : "") + (FOOD[it.id] ? ` (+${FOOD[it.id] / 2} hearts)` : "");
+  $("eatSlotBtn").hidden = !it || !FOOD[it.id];
+  $("eatSlotBtn").disabled = S.hp >= 20;
+  $("storeBtn").hidden = !it || !S.home;
+  $("bagHint").textContent = moving !== null ? "Now click where it should go." : S.out ? "Click a slot to hold, move or drop it. Drag to rearrange." : "Send it out to change its bag.";
+}
+
+function showStats() {
+  const st = S.stats, total = o => Object.values(o || {}).reduce((a, b) => a + b, 0);
+  const hours = st.workTicks / 20 / 3600;
+  const tiles = [["Blocks mined", total(st.mined)], ["Put in chest", total(st.deposited)], ["Walked", Math.round(st.walked) + " m"],
+    ["Time worked", hours >= 1 ? hours.toFixed(1) + " h" : Math.round(hours * 60) + " min"],
+    ["Monsters beaten", st.kills], ["Deaths", st.deaths]];
+  $("tiles").innerHTML = tiles.map(([k, v]) => `<div class="tile well"><span class="dim">${k}</span><b>${v}</b></div>`).join("");
+  const mined = $("mined"); mined.innerHTML = "";
+  const names = Object.entries(st.mined || {}).sort((a, b) => b[1] - a[1]).slice(0, 8);
+  const ids = {}; for (const it of S.items) ids[it.name] = it.id;
+  const NAMEID = { stone: 1, grass: 2, dirt: 3, cobblestone: 4, sand: 12, gravel: 13, "gold ore": 14, "iron ore": 15, "coal ore": 16,
+    log: 17, leaves: 18, "lapis ore": 21, sandstone: 24, "diamond ore": 56, "redstone ore": 73, clay: 82, netherrack: 87,
+    "soul sand": 88, glowstone: 89, "snow block": 80 };
+  for (const [name, n] of names) {
+    const row = document.createElement("div"); row.className = "minedRow";
+    row.appendChild(icon(NAMEID[name] || 1, 0));
+    const s = document.createElement("span"); s.textContent = name; row.appendChild(s);
+    const b = document.createElement("span"); b.className = "dim"; b.style.flex = "0"; b.textContent = "x" + n; row.appendChild(b);
+    mined.appendChild(row);
+  }
+}
+
+function ago(t) {
+  const s = Math.max(0, Date.now() / 1000 - t);
+  return s < 60 ? "now" : s < 3600 ? Math.floor(s / 60) + "m" : s < 86400 ? Math.floor(s / 3600) + "h" : Math.floor(s / 86400) + "d";
+}
+let logKey = "";
+function showLog() {
+  const key = (S.log || []).map(e => e.time + e.msg).join("|") + Math.floor(Date.now() / 30000);
+  if (key === logKey) return;
+  logKey = key;
+  $("log").innerHTML = "";
+  for (const e of S.log || []) {
+    const li = document.createElement("li");
+    const t = document.createElement("span"); t.className = "dim"; t.textContent = ago(e.time);
+    const m = document.createElement("span"); m.textContent = e.msg;
+    if (/Found|Done|Put away|Defeated/.test(e.msg)) m.className = "good";
+    if (/Died|hurt|Couldn't|full|gone|No /.test(e.msg)) m.className = "bad";
+    li.append(t, m); $("log").appendChild(li);
+  }
+}
+
+// ---------------------------------------------------------------- the isometric map
+// beta-map's projection with bigger cubes: a block is a cube 4·SC px wide (SC 1 is beta-map's 4 px, 2 and 3 twice
+// and three times the detail). One block along u goes 2·SC px right and SC down, along v 2·SC left and SC down, up
+// goes 2·SC up. Every face gets a small texture (16x16, made here, averaged down to the face) and is lit the way the
+// game lights it: sky and torch light from the server, a sun and a moon that follow the time of day, the sun's cast
+// shadows (the way Der Chunkinator shades its maps). Blocks are drawn back to front, bottom to top, and every pixel
+// keeps the "depth" of the block that drew it, so the bot and mobs can be hidden behind walls in front of them.
+const cv = $("cv"), g = cv.getContext("2d");
+let T = null;            // the drawn terrain: { img, key, pick, W, H, offX, offY, cut, N, SY, SC }
+let terrainDirty = true;
+const SC = () => view.detail || 2;
+
+function turn(x, z, n) {           // area x, z -> view u, v
+  switch (view.k & 3) { case 0: return [x, z]; case 1: return [n - 1 - z, x]; case 2: return [n - 1 - x, n - 1 - z]; default: return [z, n - 1 - x]; }
+}
+function unturn(u, v, n) {
+  switch (view.k & 3) { case 0: return [u, v]; case 1: return [v, n - 1 - u]; case 2: return [n - 1 - u, n - 1 - v]; default: return [n - 1 - v, u]; }
+}
+function hash(a, b, c, d) { let h = (a * 374761393 + b * 668265263 + c * 2147483647 + d * 1274126177) | 0; h = (h ^ (h >>> 13)) * 1103515245; return ((h ^ (h >>> 16)) >>> 0) / 4294967296; }
+
+function cutLevel(a = A) {           // the highest y (area-relative) drawn
+  if (!a || !S) return 1e9;
+  const by = Math.floor(S.y + 0.01) - a.y0;
+  if (view.cut === "off") return a.sy - 1;
+  if (view.cut === "layer") return Math.max(0, Math.min(a.sy - 1, view.layer - a.y0));   // a slice you picked
+  if (view.cut === "on") return Math.min(a.sy - 1, by + 1);
+  // auto: cut when something covers the bot within 8 blocks over its head
+  const bx = Math.floor(S.x) - a.x0, bz = Math.floor(S.z) - a.z0;
+  if (bx < 0 || bz < 0 || bx >= a.sx || bz >= a.sz) return a.sy - 1;
+  for (let y = by + 2; y < Math.min(a.sy, by + 10); y++) {
+    const id = a.ids[(y * a.sz + bz) * a.sx + bx];
+    if (!CLEAR[id]) return Math.min(a.sy - 1, by + 1);
+  }
+  return a.sy - 1;
+}
+
+// ---- textures: 16x16, made from the block's colour and a pattern per kind of block
+const texCache = new Map();
+function tex16(id, meta, side) {
+  const base = blockColour(id, meta), out = [];
+  const n = (x, y, s = 0) => hash(x, y, id * 7 + s, meta);
+  for (let y = 0; y < 16; y++) for (let x = 0; x < 16; x++) {
+    let c = base, v = 0.88 + n(x, y) * 0.24, a = 1;
+    switch (id) {
+      case 1: v = 0.84 + n(x, y) * 0.24; if (n(x >> 2, y >> 1, 3) < 0.2) v *= 0.88; break;
+      case 2:
+        if (!side) { c = COL[2]; v = 0.78 + n(x, y) * 0.36; }
+        else if (y < 3 || (y === 3 && n(x, 0, 2) < 0.6) || (y === 4 && n(x, 0, 4) < 0.25)) { c = COL[2]; v = 0.8 + n(x, y) * 0.3; }
+        else { c = COL[3]; v = 0.82 + n(x, y) * 0.3; }
+        break;
+      case 3: v = 0.8 + n(x, y) * 0.34; if (n(x, y, 1) < 0.08) v = 0.62; break;
+      case 4: case 48: {
+        const edge = (x + ((y >> 2) & 1) * 2) % 4 === 0 || y % 4 === 0;
+        v = edge ? 0.62 : 0.9 + n(x >> 1, y >> 1) * 0.22;
+        if (id === 48 && n(x, y, 9) < 0.25) c = [70, 120, 60];
+        break;
+      }
+      case 5: case 53: v = y % 4 === 3 ? 0.68 : (x + (y >> 2) * 5) % 8 === 0 ? 0.74 : 0.92 + n(x, y >> 2) * 0.12; break;
+      case 12: case 24: v = 0.93 + n(x, y) * 0.12; if (id === 24 && side && (y === 4 || y === 11)) v = 0.82; break;
+      case 13: v = n(x, y) < 0.3 ? 0.68 : n(x, y) > 0.8 ? 1.12 : 0.9; break;
+      case 14: case 15: case 16: case 21: case 56: case 73: case 74:
+        c = COL[1]; v = 0.84 + n(x, y) * 0.24;
+        if (n(x >> 1, y >> 1, 5) < 0.2 && n(x, y, 6) < 0.8) { c = ORE[id]; v = 0.85 + n(x, y, 7) * 0.3; }
+        break;
+      case 17:
+        if (!side) { const d = Math.max(Math.abs(x - 7.5), Math.abs(y - 7.5)); c = d > 6.5 ? LOGS[meta % 3] || LOGS[0] : [168, 136, 86]; v = d > 6.5 ? 0.9 : (Math.floor(d) % 2 ? 0.86 : 1.02); }
+        else { v = (x + Math.floor(n(x, 0) * 3)) % 4 === 0 ? 0.66 : 0.88 + n(x, y >> 2) * 0.2; }
+        break;
+      case 18: v = 0.7 + n(x, y) * 0.45; if (n(x, y, 8) < 0.14) a = 0; break;
+      case 20: { const border = x === 0 || y === 0 || x === 15 || y === 15; a = border ? 1 : 0.2; v = border ? 0.9 : (x === y + 3 || x === y + 4 ? 1.25 : 1); break; }
+      case 45: { const row = y >> 2, mortar = y % 4 === 3 || (x + row * 4) % 8 === 7; c = mortar ? [160, 160, 150] : base; v = mortar ? 1 : 0.86 + n(x, y) * 0.22; break; }
+      case 8: case 9: v = 0.9 + 0.12 * Math.sin((x + y * 2) * 0.8 + n(0, y) * 3); break;
+      case 10: case 11: { const t = n(x >> 1, y >> 1, 2); c = t < 0.3 ? [255, 200, 60] : t < 0.7 ? [230, 110, 20] : [190, 60, 10]; v = 0.95 + n(x, y) * 0.1; break; }
+      case 49: v = 0.8 + n(x, y) * 0.5; break;
+      case 54: case 95: { const edge = x === 0 || x === 15 || y === 0 || y === 15; v = edge ? 0.6 : 0.92 + n(x, y >> 2) * 0.1;
+        if (side && y >= 5 && y <= 8 && x >= 7 && x <= 8) { c = [200, 200, 200]; v = 1; } if (side && y === 4) v = 0.6; break; }
+      case 58: if (!side) v = x % 5 === 0 || y % 5 === 0 ? 0.7 : 1; else v = y < 3 ? 1.05 : 0.88 + n(x, y) * 0.15; break;
+      case 61: case 62: c = COL[4]; v = 0.88 + n(x, y) * 0.18; if (side && y >= 7 && y <= 12 && x >= 4 && x <= 11) { c = id === 62 ? [240, 160, 40] : [30, 30, 30]; v = 1; } break;
+      case 89: { const t = n(x >> 1, y >> 1, 4); v = t < 0.3 ? 0.75 : t > 0.7 ? 1.15 : 0.95; break; }
+      case 87: v = 0.76 + n(x, y) * 0.4; if (n(x >> 1, y, 2) < 0.15) v = 0.6; break;
+      case 35: v = 0.92 + n(x, y) * 0.12; break;
+      case 80: case 78: v = 0.97 + n(x, y) * 0.06; break;
+      case 79: v = 0.95 + n(x, y) * 0.1; a = 0.75; break;
+      case 82: v = 0.94 + n(x, y) * 0.1; break;
+      case 47: if (side) { c = [(x + 1) % 4 < 2 ? 150 : 60, 60 + (x % 3) * 30, 50]; v = y % 8 === 7 || y % 8 === 0 ? 0.6 : 1; if (y % 8 === 0) c = COL[5]; } else c = COL[5]; break;
+      case 255: v = 0.94 + n(x, y) * 0.12; break;
+    }
+    out.push([Math.min(255, c[0] * v), Math.min(255, c[1] * v), Math.min(255, c[2] * v), a]);
+  }
+  return out;
+}
+// the face's texture at its size on screen (n x n), averaged from the 16x16 one
+function faceTex(id, meta, side, n) {
+  const key = id + "," + (id === 35 || id === 17 ? meta : 0) + "," + side + "," + n;
+  let t = texCache.get(key);
+  if (t) return t;
+  const src = tex16(id, meta, side);
+  t = [];
+  for (let ty = 0; ty < n; ty++) for (let tx = 0; tx < n; tx++) {
+    const x0 = Math.floor(tx * 16 / n), x1 = Math.floor((tx + 1) * 16 / n), y0 = Math.floor(ty * 16 / n), y1 = Math.floor((ty + 1) * 16 / n);
+    let r = 0, gg = 0, b = 0, a = 0, cnt = 0;
+    for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const p = src[y * 16 + x]; r += p[0] * p[3]; gg += p[1] * p[3]; b += p[2] * p[3]; a += p[3]; cnt++; }
+    t.push(a ? [r / a, gg / a, b / a, a / cnt] : [0, 0, 0, 0]);
+  }
+  texCache.set(key, t);
+  return t;
+}
+
+// the pixels of one cube at size SC: [dx, dy, face (0 top, 1 left side, 2 right side), texture x, texture y]
+const cubeCache = new Map();
+// the cube's pixels with a flag for the ones on its outline or between its faces (for the pointed-at outline)
+const edgeCache = new Map();
+function cubeEdges(s) {
+  if (edgeCache.has(s)) return edgeCache.get(s);
+  const at = new Map(cubePixels(s).map(([dx, dy, f]) => [dx + "," + dy, f]));
+  const out = cubePixels(s).map(([dx, dy, f]) => [dx, dy,
+    [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([ox, oy]) => at.get((dx + ox) + "," + (dy + oy)) !== f)]);
+  edgeCache.set(s, out);
+  return out;
+}
+function cubePixels(s) {
+  if (cubeCache.has(s)) return cubeCache.get(s);
+  const px = [], n = 2 * s, cl = v => Math.min(n - 1, Math.max(0, Math.floor(v * n)));
+  for (let dy = 0; dy < 4 * s; dy++) for (let dx = 0; dx < 4 * s; dx++) {
+    const x = dx + 0.5, y = dy + 0.5;
+    if (s === 1) {     // beta-map's 4 px cube, as it was
+      const L = { "1,0": 0, "2,0": 0, "0,1": 0, "1,1": 0, "2,1": 0, "3,1": 0, "0,2": 1, "1,2": 1, "2,2": 2, "3,2": 2, "0,3": 1, "1,3": 1, "2,3": 2, "3,3": 2 }[dx + "," + dy];
+      if (L === undefined) continue;
+      px.push([dx, dy, L, cl(L === 2 ? (dx - 2) / 2 : L === 1 ? dx / 2 : dx / 4), cl(L === 0 ? dy / 2 : (dy - 2) / 2)]);
+      continue;
+    }
+    if (Math.abs(x - 2 * s) / (2 * s) + Math.abs(y - s) / s <= 1) {
+      const a = ((x - 2 * s) / (2 * s) + (y - s) / s) / 2 + 0.5, b = ((y - s) / s - (x - 2 * s) / (2 * s)) / 2 + 0.5;
+      px.push([dx, dy, 0, cl(a), cl(b)]);
+    } else if (x < 2 * s && y >= s + x / 2 && y <= 3 * s + x / 2) {
+      px.push([dx, dy, 1, cl(x / (2 * s)), cl((y - (s + x / 2)) / (2 * s))]);
+    } else if (x >= 2 * s && y >= 2 * s - (x - 2 * s) / 2 && y <= 4 * s - (x - 2 * s) / 2) {
+      px.push([dx, dy, 2, cl((x - 2 * s) / (2 * s)), cl((y - (2 * s - (x - 2 * s) / 2)) / (2 * s))]);
+    }
+  }
+  cubeCache.set(s, px);
+  return px;
+}
+
+// ---- light: the game's brightness curve, the sun and moon, and the colour of the sky
+const BRIGHT = [];
+for (let i = 0; i <= 15; i++) { const f = 1 - i / 15; BRIGHT.push(((1 - f) / (f * 3 + 1)) * 0.84 + 0.16); }
+function worldTime(area = A) { return area ? (area.time + (performance.now() - area.fetchedAt) / 50) % 24000 : 6000; }
+function sky(time, dim) {
+  const nether = dim === -1;
+  let x = time / 24000 - 0.25; x -= Math.floor(x);
+  const angle = x + ((1 - (Math.cos(x * Math.PI) + 1) / 2) - x) / 3;          // the game's celestial angle
+  const dark = nether ? 0.4 : Math.min(1, Math.max(0, 1 - (Math.cos(angle * Math.PI * 2) * 2 + 0.5)));
+  const sun = [-Math.sin(angle * Math.PI * 2), Math.cos(angle * Math.PI * 2), 0];   // +x is east: it rises there
+  const low = Math.max(0, 1 - Math.abs(sun[1]) * 3) * (1 - dark);                    // sunrise / sunset glow
+  const tint = nether ? [1, 0.85, 0.8] : [1 - 0.5 * dark + 0.12 * low, 1 - 0.42 * dark - 0.03 * low, 1 - 0.15 * dark - 0.12 * low];
+  const day = [192, 216, 255], night = [10, 14, 36], dusk = [250, 160, 110];
+  const bg = nether ? [51, 8, 8] : day.map((c, i) => (c * (1 - dark) + night[i] * dark) * (1 - 0.75 * low) + dusk[i] * 0.75 * low);
+  return { dark, sun, tint, low, bg, subtract: nether ? 0 : Math.floor(dark * 11), nether };
+}
+
+// Drawing happens in two steps. rasterize() puts an area's blocks on the canvas grid once: for every pixel its colour
+// without light (alb), the light it gets (info: sky light 4 bits, block light 4, which face 2, in the sun's shadow 1,
+// how it's lit 3), its depth (key) and its block (pick). compose() then lights all pixels through a small table, in a
+// few milliseconds, whenever the time of day moves. rasterize() runs a slice per frame in the background, and the new
+// area replaces the old one only when it's done; the camera looks at a point in the world, so nothing jumps.
+const LIT = 0, GLOW = 1, FOG = 2, FOGTOP = 3, FULL = 4;
+const BASE = [1, 0.74, 0.88];                                         // fixed shading of top, left, right faces
+const infoOf = (skyL, blk, face, shadow, mode) => skyL | blk << 4 | face << 8 | shadow << 10 | mode << 11;
+
+const GHOST = 1 << 28;   // a pick value with this bit: a planned (ghost) block
+function* rasterize(area, s, k, cut) {
+  const N = area.sx, SY = area.sy, TN = 2 * s, plane = area.sx * area.sz;
+  const W = 4 * s * N, H = 2 * s * N + 2 * s * SY, offX = 2 * s * (N - 1), offY = 2 * s * (SY - 1);
+  const alb = new Uint8ClampedArray(W * H * 3), info = new Uint16Array(W * H), has = new Uint8Array(W * H);
+  const key = new Int32Array(W * H).fill(-1), pick = new Int32Array(W * H).fill(-1);
+  const ids = area.ids, light = area.light, metas = area.meta, layered = view.cut === "layer";
+  // the plan's blocks in this area: drawn see-through where nothing's built yet
+  const ghosts = new Uint8Array(area.sx * area.sz * area.sy), ghostMeta = new Uint8Array(ghosts.length);
+  for (const g of plan.values()) {
+    const gx = g.x - area.x0, gy = g.y - area.y0, gz = g.z - area.z0;
+    if (gx >= 0 && gz >= 0 && gy >= 0 && gx < area.sx && gz < area.sz && gy < area.sy) { const i = (gy * area.sz + gz) * area.sx + gx; ghosts[i] = g.id || 255; ghostMeta[i] = g.m || 0; }   // 255: take it away
+  }
+  const time = worldTime(area), L = sky(time, area.dim);
+  // which area column is at view cell (u, v), for this rotation
+  const col = new Int32Array(N * N);
+  for (let u = 0; u < N; u++) for (let v = 0; v < N; v++) { const [x, z] = unturn(u, v, N); col[u * N + v] = z * area.sx + x; }
+  const clearAt = (u, v, y) => u < 0 || v < 0 || u >= N || v >= N || y > cut || (y >= 0 && CLEAR[ids[y * plane + col[u * N + v]]] === 1);
+  const inside = (x, y, z) => x >= 0 && z >= 0 && x < area.sx && z < area.sz && y >= 0 && y < SY;
+  const sunUp = L.sun[1] > 0.04 && !L.nether, dir = sunUp ? L.sun : [-L.sun[0], -L.sun[1], 0];
+  // is the light from the sun (or moon) blocked on its way to this air block?
+  const shaded = (x, y, z) => {
+    if (dir[1] <= 0.04 || L.nether) return 0;
+    let px = x + 0.5, py = y + 0.5, pz = z + 0.5;
+    for (let i = 0; i < 40; i++) {
+      px += dir[0] * 0.7; py += dir[1] * 0.7; pz += dir[2] * 0.7;
+      const ix = Math.floor(px), iy = Math.floor(py), iz = Math.floor(pz);
+      if (!inside(ix, iy, iz)) return 0;
+      const id = ids[iy * plane + iz * area.sx + ix];
+      if (id === 254) return 0;
+      if (!CLEAR[id] || id === 18) return 1;
+    }
+    return 0;
+  };
+  // the light a face gets, from the air block it looks into
+  const faceInfo = (x, y, z, face, mode) => {
+    let skyL = 15, blk = 0;
+    if (y >= SY) skyL = 15;
+    else if (inside(x, y, z)) { const l = light[y * plane + z * area.sx + x]; skyL = l >> 4; blk = l & 15; }
+    else skyL = 4;                                                  // the cut sides of the box
+    return infoOf(skyL, blk, face, skyL >= 12 ? shaded(x, y, z) : 0, mode);
+  };
+  const put = (q, c, inf, p, a) => {
+    if (a === undefined || a >= 1 || !has[q]) { alb[q*3] = c[0]; alb[q*3+1] = c[1]; alb[q*3+2] = c[2]; }
+    else { alb[q*3] = alb[q*3] * (1 - a) + c[0] * a; alb[q*3+1] = alb[q*3+1] * (1 - a) + c[1] * a; alb[q*3+2] = alb[q*3+2] * (1 - a) + c[2] * a; }
+    has[q] = 1; info[q] = inf; key[q] = k_; if (p !== undefined) pick[q] = p;
+  };
+  let k_ = 0;
+  const CUBE = cubePixels(s);
+  for (let dg = 0; dg <= 2 * N - 2; dg++) {
+    for (let u = Math.max(0, dg - N + 1); u <= Math.min(N - 1, dg); u++) {
+      const v = dg - u, c0 = col[u * N + v], x = c0 % area.sx, z = (c0 / area.sx) | 0;
+      const cl = v + 1 < N ? col[u * N + v + 1] : -1, cr = u + 1 < N ? col[(u + 1) * N + v] : -1;
+      for (let y = 0; y <= cut; y++) {
+        const idx = y * plane + c0, id = ids[idx];
+        // (ghosts are checked first, below)
+        const ghost = ghosts[idx] === 255 ? 0 : ghosts[idx], removing = ghosts[idx] === 255;
+        if (ghost && (id === 0 || SMALL.has(id) || WATER.has(id))) {   // a planned block not built yet
+          const px = 2 * s * (u - v) + offX, py = s * (u + v) - 2 * s * y + offY;
+          k_ = 2 * ((u + v) * (SY + 2) + y + 1);
+          if (SMALL.has(ghost)) {   // a torch, a rail...: its sprite, tinted
+            smallSprite(ghost, px, py, idx | GHOST, (q, c, inf, p) => put(q, [c[0] * 0.7 + 60, c[1] * 0.7 + 110, c[2] * 0.7 + 170], infoOf(0, 0, 0, 0, GLOW), p, 0.85), W, s, 0);
+            continue;
+          }
+          const gm = ghostMeta[idx], texs = [faceTex(ghost, gm, 0, TN), faceTex(ghost, gm, 1, TN), faceTex(ghost, gm, 1, TN)];
+          for (const [dx, dy, f, tx, ty] of CUBE) {
+            const t = texs[f][ty * TN + tx], edge = dx === 0 || dx === 4 * s - 1 || (f === 0 && (dy === 0)) || dy === 4 * s - 1;
+            const c = edge ? [190, 225, 255] : [t[0] * 0.8 + 90 * 0.2, t[1] * 0.8 + 170 * 0.2, t[2] * 0.8 + 255 * 0.2];
+            put((py + dy) * W + px + dx, c, infoOf(0, 0, f, 0, GLOW), idx | GHOST, edge ? 0.9 : 0.72);
+          }
+          continue;
+        }
+        if (id === 0 || id === 254) continue;
+        const px = 2 * s * (u - v) + offX, py = s * (u + v) - 2 * s * y + offY;
+        k_ = 2 * ((u + v) * (SY + 2) + y + 1);
+        if (SMALL.has(id)) { smallSprite(id, px, py, idx, put, W, s, faceInfo(x, y, z, 0, LIT)); continue; }
+        const topOpen = y === cut || clearAt(u, v, y + 1), rOpen = clearAt(u + 1, v, y), lOpen = clearAt(u, v + 1, y);
+        if (!topOpen && !rOpen && !lOpen) continue;
+        const meta = metas[idx];
+        let infos;
+        if (id === 255) infos = [infoOf(0, 0, 0, 0, y === cut ? FOGTOP : FOG), infoOf(0, 0, 1, 0, FOG), infoOf(0, 0, 2, 0, FOG)];
+        else if (id === 10 || id === 11 || id === 89 || id === 51) infos = [infoOf(0, 0, 0, 0, GLOW), infoOf(0, 0, 1, 0, GLOW), infoOf(0, 0, 2, 0, GLOW)];
+        else infos = [faceInfo(x, y + 1, z, 0, LIT),
+          cl >= 0 ? faceInfo(cl % area.sx, y, (cl / area.sx) | 0, 1, LIT) : infoOf(4, 0, 1, 0, LIT),
+          cr >= 0 ? faceInfo(cr % area.sx, y, (cr / area.sx) | 0, 2, LIT) : infoOf(4, 0, 2, 0, LIT)];
+        const texs = [faceTex(id, meta, 0, TN), faceTex(id, meta, 1, TN), faceTex(id, meta, 1, TN)];
+        const deep = layered && y < cut ? Math.max(0.5, 1 - (cut - y) * 0.1) : 0, fogCut = id === 255 && y === cut;
+        const water = WATER.has(id), see = water || id === 20 || id === 79;
+        const wetAbove = water && y + 1 <= cut && WATER.has(ids[idx + plane]);
+        const leftWet = water && cl >= 0 && WATER.has(ids[y * plane + cl]), rightWet = water && cr >= 0 && WATER.has(ids[y * plane + cr]);
+        for (const [dx, dy, f, tx, ty] of CUBE) {
+          if (see) {        // see-through blocks only draw the faces that look into the open
+            if (f === 0 && (!topOpen || wetAbove)) continue;
+            if (f === 1 && (!lOpen || leftWet)) continue;
+            if (f === 2 && (!rOpen || rightWet)) continue;
+          }
+          let t = texs[f][ty * TN + tx];
+          if (t[3] === 0 || (id === 18 && t[3] < 0.5)) continue;
+          if (deep) t = [t[0] * deep, t[1] * deep, t[2] * deep, t[3]];   // below the slice: darker the deeper
+          else if (fogCut && f === 0) {   // unexplored rock cut open: a faint checker, so you can aim at one block
+            const k = (x + z) & 1 ? 1.12 : 0.92, rim = dy === 0 || dx === 0 || dx === 4 * s - 1 ? 0.8 : 1;
+            t = [t[0] * k * rim, t[1] * k * rim, t[2] * k * rim, t[3]];
+          }
+          if (removing) t = (dx + dy) % 3 === 0 ? [255, 70, 50, 1] : [t[0] * 0.55 + 255 * 0.45, t[1] * 0.55 + 60 * 0.45, t[2] * 0.55 + 40 * 0.45, t[3]];   // marked to take away
+          put((py + dy) * W + px + dx, t, infos[f], idx, water ? 0.72 : id !== 18 && t[3] < 1 ? t[3] : undefined);
+        }
+      }
+    }
+    yield;
+  }
+  // world directions of the faces you see, for the sun's angle
+  const [x0, z0] = unturn(0, 0, N), [xu, zu] = unturn(1, 0, N), [xv, zv] = unturn(0, 1, N);
+  const normals = [[0, 1, 0], [xv - x0, 0, zv - z0], [xu - x0, 0, zu - z0]];
+  return { area, alb, info, has, key, pick, W, H, offX, offY, cut, N, SY, s, k, time, normals,
+           img: new ImageData(W, H), composedAt: -1e9, L };
+}
+
+// compose: light every pixel for the time of day (a table per light value, so it's quick)
+function lightTable(L, normals) {
+  const lut = new Float32Array(16384 * 3), strength = L.sun[1] > 0.04 && !L.nether ? 1 - L.dark : 0.35 * L.dark;
+  const dir = L.sun[1] > 0.04 && !L.nether ? L.sun : [-L.sun[0], -L.sun[1], 0], fogLight = 0.3 + 0.7 * (1 - L.dark);
+  for (let i = 0; i < 16384; i++) {
+    const skyL = i & 15, blk = i >> 4 & 15, f = i >> 8 & 3, shadow = i >> 10 & 1, mode = i >> 11;
+    if (f > 2 || mode > FULL) continue;
+    let r, g, b;
+    if (mode === FULL) r = g = b = 1;
+    else if (mode === GLOW) r = g = b = BASE[f];
+    else if (mode === FOG || mode === FOGTOP) r = g = b = (f === 0 ? 1 : f === 1 ? 0.7 : 0.84) * fogLight * (mode === FOGTOP ? 1.25 : 1);
+    else {
+      const sk = BRIGHT[Math.max(0, skyL - L.subtract)], n = normals[f];
+      const lam = Math.max(0, n[0] * dir[0] + n[1] * dir[1] + n[2] * dir[2]);
+      let shade = BASE[f] * (1 - 0.45 * strength) + (0.45 + 0.6 * lam) * 0.45 * strength;
+      if (shadow && strength > 0.05 && lam > 0) shade *= 1 - 0.38 * strength;
+      const bl = BRIGHT[blk] * BASE[f];
+      r = Math.max(sk * shade * L.tint[0], bl * 1.05); g = Math.max(sk * shade * L.tint[1], bl * 0.88); b = Math.max(sk * shade * L.tint[2], bl * 0.66);
+    }
+    lut[i * 3] = r; lut[i * 3 + 1] = g; lut[i * 3 + 2] = b;
+  }
+  return lut;
+}
+function compose(R) {
+  const time = worldTime(R.area), L = sky(time, R.area.dim), lut = lightTable(L, R.normals);
+  const d = R.img.data, { alb, info, has } = R;
+  for (let q = 0, n = R.W * R.H; q < n; q++) {
+    if (!has[q]) { d[q * 4 + 3] = 0; continue; }
+    const l = info[q] * 3;
+    d[q*4] = alb[q*3] * lut[l]; d[q*4+1] = alb[q*3+1] * lut[l+1]; d[q*4+2] = alb[q*3+2] * lut[l+2]; d[q*4+3] = 255;
+  }
+  R.lut = lut; R.L = L; R.composedAt = time;
+  const bg = L.bg.map(Math.round);
+  $("view").style.background = `rgb(${bg[0]},${bg[1]},${bg[2]})`;
+  $("stars").style.opacity = R.area.dim === -1 ? 0 : Math.max(0, L.dark * 1.3 - 0.3).toFixed(2);
+}
+
+// small things (torches, flowers, rails...) drawn in beta-map's 4 px grid, each pixel SC x SC
+function smallSprite(id, px, py, idx, put, W, s, inf) {
+  const full = infoOf(15, 15, 0, 0, FULL);
+  const P = (x, y, c, lit = true) => {
+    for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) put((py + y * s + j) * W + px + x * s + i, c, lit ? inf : full, idx);
+  };
+  if (id === 50 || id === 75 || id === 76) { P(1, 1, id === 50 ? [255, 214, 80] : [200, 40, 30], false); P(1, 2, [100, 75, 45]); }
+  else if (id === 37 || id === 38) P(1, 2, id === 37 ? [255, 226, 40] : [214, 34, 34]);
+  else if (id === 31 || id === 6) { P(0, 2, [70, 130, 40]); P(2, 2, [80, 150, 50]); P(1, 3, [60, 120, 36]); }
+  else if (id === 39 || id === 40) P(1, 2, id === 39 ? [150, 110, 80] : [200, 40, 40]);
+  else if (id === 78) { P(1, 2, [240, 250, 250]); P(2, 2, [240, 250, 250]); for (let x = 0; x < 4; x++) P(x, 3, [230, 240, 240]); }
+  else if (id === 66 || id === 27 || id === 28) { const c = id === 27 ? [170, 140, 60] : [118, 98, 78]; P(1, 2, c); P(2, 2, c); for (let x = 0; x < 4; x++) P(x, 3, c); }
+  else if (id === 83) { P(1, 0, [140, 190, 90]); P(1, 1, [140, 190, 90]); P(2, 1, [120, 170, 70]); P(1, 2, [140, 190, 90]); }
+  else if (id === 59) { P(0, 2, [150, 170, 50]); P(2, 2, [170, 190, 60]); }
+  else if (id === 63 || id === 68) { P(1, 1, [180, 144, 90]); P(2, 1, [180, 144, 90]); P(1, 2, [150, 120, 75]); }
+  else if (id === 65) { P(1, 1, [160, 125, 75]); P(1, 3, [160, 125, 75]); }
+  else if (id === 51) { P(1, 1, [255, 170, 40], false); P(2, 2, [240, 110, 20], false); P(1, 3, [255, 200, 60], false); }
+}
+
+// ---- sprites: the bot, players, mobs and items, 1 sprite pixel = SC x SC map pixels
+const SPR = {
+  bot:    { w: 3, rows: ["yyy", "sfs", "ccc", "ccc", "ppp", "p p"], c: { y: [242, 201, 76], s: [198, 156, 123], f: [44, 44, 110], c: [42, 159, 176], p: [58, 58, 160] } },
+  other:  { w: 3, rows: ["yyy", "sfs", "ccc", "ccc", "ppp", "p p"], c: { y: [242, 201, 76], s: [198, 156, 123], f: [44, 44, 110], c: [224, 128, 48], p: [58, 58, 160] } },
+  player: { w: 3, rows: ["hhh", "sfs", "ccc", "ccc", "ppp", "p p"], c: { h: [74, 47, 27], s: [198, 156, 123], f: [44, 44, 110], c: [42, 159, 176], p: [58, 58, 160] } },
+  zombie: { w: 3, rows: ["ggg", "gkg", "ccc", "ccc", "ppp", "p p"], c: { g: [76, 138, 60], k: [20, 40, 20], c: [42, 140, 150], p: [58, 58, 140] } },
+  skeleton: { w: 3, rows: ["www", "wkw", " w ", "www", " w ", "w w"], c: { w: [200, 200, 200], k: [40, 40, 40] } },
+  creeper: { w: 3, rows: ["ggg", "kgk", "gkg", "ggg", "ggg", "g g"], c: { g: [77, 186, 60], k: [20, 30, 20] } },
+  spider: { w: 5, rows: ["k r r", "kkkkk", "k k k"], c: { k: [43, 38, 33], r: [220, 30, 30] }, glow: "r" },
+  pig:    { w: 4, rows: ["pppn", "pppp", "p  p"], c: { p: [240, 160, 160], n: [200, 110, 110] } },
+  sheep:  { w: 4, rows: ["wwwg", "wwww", "g  g"], c: { w: [232, 232, 232], g: [120, 120, 120] } },
+  mob:    { w: 3, rows: ["mmm", "mmm", "m m"], c: { m: [150, 80, 200] } },
+};
+
+// a player's skin, averaged by the server into 3x6 colours ("" = nothing there), as a sprite; bots keep their hard hat
+const skinSprites = new Map();
+function skinSprite(skin, hat) {
+  const key = skin.join() + hat;
+  if (!skinSprites.has(key)) {
+    if (skinSprites.size > 200) skinSprites.clear();
+    const c = {}, rows = [];
+    for (let r = 0; r < 6; r++) {
+      let row = "";
+      for (let x = 0; x < 3; x++) {
+        const hex = hat && r === 0 ? "#f2c94c" : skin[r * 3 + x];
+        const ch = String.fromCharCode(97 + r * 3 + x);
+        if (!hex) { row += " "; continue; }
+        c[ch] = [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16)];
+        row += ch;
+      }
+      rows.push(row);
+    }
+    skinSprites.set(key, { w: 3, rows, c });
+  }
+  return skinSprites.get(key);
+}
+
+// food, and how much health it gives back (half hearts), as in Beta
+const FOOD = { 260: 4, 297: 5, 319: 3, 320: 8, 282: 10, 322: 20, 349: 2, 350: 5, 357: 1 };
+// what's in its hand, and the colour of its business end
+function heldItem() { return S && S.out ? S.items.find(x => x.slot === S.held) : null; }
+function heldColour(it) {
+  const t = TOOLS[it.id];
+  return t ? MAT[t[1]] : it.id < 256 ? blockColour(it.id, it.meta) : (ITEMS[it.id] || [[170, 170, 170]])[0];
+}
+// the colour of the bot's hand: from its owner's skin (the end of the arm), or plain skin colour
+function handColour() {
+  const h = S && S.skin && S.skin[18];
+  return h ? [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)] : [198, 156, 123];
+}
+let frame = null, particles = [];
+function spawnParticles(br) {
+  const c = blockColour(br.block, 0);
+  for (let i = 0; i < 12; i++) particles.push({ x: br.x + 0.5, y: br.y + 0.5, z: br.z + 0.5, vx: (Math.random() - .5) * 3,
+    vy: Math.random() * 3 + 1, vz: (Math.random() - .5) * 3, life: 0.7 + Math.random() * 0.3, c: shadeC(c, 0.8 + Math.random() * 0.4) });
+}
+
+function toScreen(wx, wy, wz) {     // a world point -> map pixel (x, y), and its view cell
+  const N = T.N, s = T.s;
+  const lx = wx - A.x0, lz = wz - A.z0, ly = wy - A.y0;
+  let u, v;
+  switch (view.k & 3) { case 0: u = lx; v = lz; break; case 1: u = N - lz; v = lx; break; case 2: u = N - lx; v = N - lz; break; default: u = lz; v = N - lx; }
+  return { x: 2 * s * (u - v) + T.offX + 2 * s, y: s * (u + v) - 2 * s * ly + T.offY + 2 * s, u, v, ly };
+}
+function depthOf(s) { return 2 * ((Math.floor(s.u) + Math.floor(s.v)) * (T.SY + 2) + Math.floor(s.ly + 0.01) + 2) + 1; }
+// the light where an entity stands, as an rgb multiplier (never quite black, so you can still find things)
+function lightAt(wx, wy, wz, floor) {
+  const x = Math.floor(wx) - A.x0, y = Math.floor(wy + 0.5) - A.y0, z = Math.floor(wz) - A.z0;
+  if (x < 0 || z < 0 || x >= A.sx || z >= A.sz || y < 0 || y >= A.sy) return [1, 1, 1];
+  const l = A.light[(y * A.sz + z) * A.sx + x], L = T.L;
+  const sk = BRIGHT[Math.max(0, (l >> 4) - L.subtract)], bl = BRIGHT[l & 15];
+  return [Math.max(floor, sk * L.tint[0], bl * 1.05), Math.max(floor, sk * L.tint[1], bl * 0.88), Math.max(floor, sk * L.tint[2], bl * 0.66)];
+}
+
+// Entities glide: every frame each one moves part of the way towards where the server last said it is, so a new
+// answer never makes anything jump (only a real teleport, more than 6 blocks, does).
+const shown = new Map();
+function glide(dt) {
+  if (!S) return;
+  const f = 1 - Math.exp(-dt * 9), live = new Set();
+  const step = (id, cur) => {
+    live.add(id);
+    const p = shown.get(id);
+    if (!p || Math.abs(p.x - cur.x) + Math.abs(p.y - cur.y) + Math.abs(p.z - cur.z) > 6) { shown.set(id, { x: cur.x, y: cur.y, z: cur.z }); return; }
+    p.x += (cur.x - p.x) * f; p.y += (cur.y - p.y) * f; p.z += (cur.z - p.z) * f;
+  };
+  if (S.out) step("me", S);
+  for (const e of S.entities || []) step(e.id, e);
+  for (const id of shown.keys()) if (!live.has(id)) shown.delete(id);
+}
+function lerpEntity(id, kind, cur) { return shown.get(kind === "me" ? "me" : id) || cur; }
+
+// The background drawing: a newer area, another view, a new cut level or (every half minute) the sun's new shadows get
+// drawn a slice per frame, then swapped in whole. Changes you make yourself (turning, detail) get bigger slices.
+let job = null, jobUrgent = false, urgentRaster = false;
+function driveRaster() {
+  const want = nextA || A;
+  if (!want) return;
+  if (!job && T && T.area === want && Math.min(want.sy - 1, cutLevel(want)) !== T.cut) terrainDirty = true;
+  if (!job && T && Math.abs(worldTime() - T.time) > 600) terrainDirty = true;
+  if (terrainDirty) {
+    terrainDirty = false;
+    job = rasterize(want, SC(), view.k, Math.min(want.sy - 1, cutLevel(want)));
+    jobUrgent = !T || T.s !== SC() || T.k !== view.k || urgentRaster;
+    urgentRaster = false;
+  }
+  if (!job) return;
+  const until = performance.now() + (!T ? 3000 : jobUrgent ? 40 : 8);
+  let r;
+  do r = job.next(); while (!r.done && performance.now() < until);
+  if (r.done) {
+    job = null;
+    T = r.value; A = T.area;
+    if (nextA === A) nextA = null;
+    compose(T);
+    cv.width = T.W; cv.height = T.H;
+    frame = new ImageData(T.W, T.H);
+  }
+}
+
+// the bot's lantern: lights the faces around it, every frame, so it moves with the bot (on the map only)
+function lantern(fd) {
+  if (!S || !S.out || !T.lut) return;
+  const a = T.area, s = T.s, W = T.W, plane = a.sx * a.sz, p = lerpEntity(0, "me", S);
+  const lx = p.x - a.x0, ly = p.y + 1 - a.y0, lz = p.z - a.z0, c = toScreen(p.x, p.y + 1, p.z);
+  const hw = 2 * s * 13, hh = 2 * s * 13 + 4 * s;
+  const x0 = Math.max(0, Math.floor(c.x - hw)), x1 = Math.min(W - 1, Math.ceil(c.x + hw));
+  const y0 = Math.max(0, Math.floor(c.y - hh)), y1 = Math.min(T.H - 1, Math.ceil(c.y + hh));
+  const { has, info, pick, alb, lut, normals } = T;
+  for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+    const q = y * W + x;
+    if (!has[q]) continue;
+    const inf = info[q];
+    if (inf >> 11 !== LIT) continue;
+    const id = pick[q];
+    if (id < 0) continue;
+    const n = normals[inf >> 8 & 3];
+    const bx = id % a.sx + n[0], bz = ((id / a.sx) | 0) % a.sz + n[2], by = ((id / plane) | 0) + n[1];
+    const lv = Math.round(12 - Math.abs(bx + 0.5 - lx) - Math.abs(by + 0.5 - ly) - Math.abs(bz + 0.5 - lz));
+    if (lv <= (inf >> 4 & 15)) continue;
+    const l = ((inf & ~0xF0) | lv << 4) * 3;
+    fd[q*4] = alb[q*3] * lut[l]; fd[q*4+1] = alb[q*3+1] * lut[l+1]; fd[q*4+2] = alb[q*3+2] * lut[l+2];
+  }
+}
+
+let lastFrame = performance.now(), animT = 0;
+function draw(now) {
+  requestAnimationFrame(draw);
+  drainTurnBar();
+  const dt = Math.min(0.1, (now - lastFrame) / 1000);
+  glide(dt); lastFrame = now; animT += dt;
+  keepAreaAhead(dt);
+  if (view.side || view.top || view.d3) {   // the side, top and 3D views draw straight from the area: no isometric drawing needed
+    if (nextA) { A = nextA; nextA = null; }
+    if (S) { if (view.side) drawSide(dt); else if (view.top) drawTop(dt); else draw3d(dt); }
+    return;
+  }
+  driveRaster();
+  if (!T || !S) return;
+  const { W, H, key, s } = T;
+  if (Math.abs(worldTime() - T.composedAt) > 15) compose(T);     // light follows the sun (and the moon) smoothly
+  frame.data.set(T.img.data);
+  const fd = frame.data;
+  lantern(fd);
+  const ghost = [];
+  const plot1 = (x, y, c, k, always, tag) => {
+    if (x < 0 || y < 0 || x >= W || y >= H) return;
+    const q = y * W + x;
+    if (!always && key[q] > k) { ghost.push([q, c, tag]); return; }
+    fd[q*4] = c[0]; fd[q*4+1] = c[1]; fd[q*4+2] = c[2]; fd[q*4+3] = 255;
+  };
+  // one sprite pixel: SC x SC map pixels, the top left one at (x, y)
+  const plot = (x, y, c, k, always, tag) => {
+    x = Math.round(x); y = Math.round(y);
+    for (let j = 0; j < s; j++) for (let i = 0; i < s; i++) plot1(x + i, y + j, c, k, always, tag);
+  };
+  const lit = (c, l) => [c[0] * l[0], c[1] * l[1], c[2] * l[2]];
+  const sprite = (name, pos, opts = {}) => {
+    const sc = toScreen(pos.x, pos.y, pos.z), k = depthOf(sc);
+    const sp = opts.skin ? skinSprite(opts.skin, opts.hat) : SPR[name] || SPR.mob;
+    const rows = sp.rows.slice();
+    if (opts.walk && Math.floor(animT * 6) % 2) rows[rows.length - 1] = rows[rows.length - 1].split("").reverse().join("");
+    const top = sc.y - rows.length * s - (opts.bob ? Math.round(Math.sin(animT * 3)) * s : 0);
+    const left = Math.round(sc.x - Math.floor(sp.w / 2) * s - s / 2);
+    const l = lightAt(pos.x, pos.y, pos.z, opts.floor || 0.25);
+    rows.forEach((row, ry) => [...row].forEach((ch, rx) => {
+      if (ch === " " || !sp.c[ch]) return;
+      plot(left + rx * s, top + ry * s, ch === sp.glow ? sp.c[ch] : lit(sp.c[ch], l), k, false, opts.tag);
+    }));
+    return { s: sc, k, top, left, l, p: pos };
+  };
+
+  // the path ahead: yellow dots on the ground
+  if (S.out) for (const [i, p] of (S.path || []).entries()) {
+    if (i % 2) continue;
+    const sc = toScreen(p.x + 0.5, p.y, p.z + 0.5);
+    plot(sc.x - s / 2, sc.y - s, [255, 230, 90], depthOf(sc), false);
+  }
+  // the block being dug: cracks spread over it
+  if (S.out && S.dig) {
+    const sc = toScreen(S.dig.x + 0.5, S.dig.y + 1, S.dig.z + 0.5);
+    const k = 2 * ((Math.floor(sc.u) + Math.floor(sc.v)) * (T.SY + 2) + (S.dig.y - A.y0) + 1);
+    const CUBE = cubePixels(s), order = CUBE.map((p, i) => [hash(i, 3, 7, 1), p]).sort((a, b) => a[0] - b[0]);
+    const n = Math.round(S.dig.progress * order.length * 0.6);
+    const bx = Math.round(sc.x) - 2 * s, by = Math.round(sc.y) - s;
+    for (let i = 0; i < n; i++) { const [dx, dy] = order[i][1]; plot1(bx + dx, by + dy, [24, 20, 18], k + 1, true); }
+  }
+  // others
+  for (const e of S.entities || []) {
+    const p = lerpEntity(e.id, "e", e);
+    if (e.kind === "item") {
+      const sc = toScreen(p.x, p.y + 0.25, p.z);
+      const c = e.item < 256 ? blockColour(e.item, 0) : ((ITEMS[e.item] || [[200, 200, 200]])[0]);
+      plot(sc.x - s / 2, sc.y - s - (Math.floor(animT * 2 + e.id) % 2) * s, lit(c, lightAt(p.x, p.y, p.z, 0.3)), depthOf(sc), false);
+      continue;
+    }
+    const name = e.kind === "mob" ? (SPR[e.name] ? e.name : "mob") : e.kind === "bot" ? "other" : "player";
+    const sp = sprite(name, p, { walk: true, skin: e.skin, hat: e.kind === "bot", floor: e.kind === "mob" ? 0.2 : 0.4 });
+    const foe = S.combat && !S.combat.over && S.combat.enemies.find(f => f.id === e.id);
+    if (foe) {   // a health bar over the ones it's fighting
+      const w = 4, left = Math.round(sp.s.x - w / 2 * s), y = sp.top - 2 * s, fill = Math.round(w * foe.hp / foe.max);
+      for (let i = 0; i < w; i++) plot(left + i * s, y, i < fill ? [230, 50, 50] : [60, 20, 20], 0, true);
+      if (foe.turn && Math.floor(animT * 4) % 2) plot(sp.s.x - s / 2, y - 2 * s, [255, 230, 90], 0, true);
+    }
+  }
+  // the bot itself, with a swinging pickaxe when it digs
+  let me = null;
+  if (S.out && S.hp > 0) {
+    const p = lerpEntity(0, "me", S);
+    me = sprite("bot", p, { walk: S.anim === "walk", bob: S.anim === "think", skin: S.skin, hat: true, floor: 0.55, tag: "me" });
+    if (S.anim === "mine" || S.anim === "fight") {
+      const up = Math.floor(animT * 8) % 2 === 0;
+      const t = S.dig ? toScreen(S.dig.x + 0.5, S.dig.y + 0.5, S.dig.z + 0.5) : { x: me.s.x + 3 * s };
+      const side = t.x >= me.s.x ? 1 : -1;
+      const ax = side > 0 ? me.left + 3 * s : me.left - s;
+      plot(ax, me.top + 3 * s, lit(handColour(), me.l), me.k, false, "me");                             // the hand (its skin's)
+      const held = heldItem();
+      if (held) {   // what it holds: the head in the tool's material, then the handle
+        plot(ax + side * s, me.top + (up ? 1 : 3) * s, lit(heldColour(held), me.l), me.k, false, "me");
+        if (TOOLS[held.id]) plot(ax + side * s, me.top + 2 * s, lit([104, 78, 44], me.l), me.k, false, "me");
+      }
+    }
+  }
+  // the bot seen through walls: a faint outline, so you never lose it
+  for (const gh of ghost) {
+    if (gh[2] !== "me") continue;
+    const q = gh[0], c = gh[1];
+    fd[q*4] = fd[q*4] * .55 + c[0] * .45; fd[q*4+1] = fd[q*4+1] * .55 + c[1] * .45; fd[q*4+2] = fd[q*4+2] * .55 + c[2] * .45;
+  }
+  // bits of the broken block flying off
+  particles = particles.filter(pt => (pt.life -= dt) > 0);
+  for (const pt of particles) {
+    pt.vy -= 9 * dt; pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.z += pt.vz * dt;
+    const sc = toScreen(pt.x, pt.y, pt.z); plot(sc.x, sc.y, lit(pt.c, lightAt(pt.x, pt.y, pt.z, 0.3)), 0, true);
+  }
+  // home and where it died
+  const marker = (wx, wy, wz, rows, cols) => {
+    const sc = toScreen(wx + 0.5, wy + 1, wz + 0.5), b = Math.round(Math.sin(animT * 3)) * s;
+    rows.forEach((row, ry) => [...row].forEach((ch, rx) => { if (ch !== " ") plot(sc.x - 1.5 * s + rx * s, sc.y - 8 * s + ry * s + b, cols[ch], 0, true); }));
+  };
+  if (S.home && S.dim === A.dim) marker(S.home.x, S.home.y, S.home.z, ["kkk", "kgk", "kkk", " k "], { k: [40, 30, 10], g: [242, 201, 76] });
+  if (S.death && S.death.dim === A.dim) marker(Math.floor(S.death.x), Math.floor(S.death.y) - 1, Math.floor(S.death.z), ["r r", " r ", "r r"], { r: [230, 30, 30] });
+
+  // the build preview: the cell the next click fills (yellow) or empties (red)
+  if (buildMode && hover) for (const cell of hover.cells || [hover]) {
+    const sc = toScreen(cell.x + 0.5, cell.y + 1, cell.z + 0.5), px = Math.round(sc.x) - 2 * s, py = Math.round(sc.y) - s;
+    const col = hover.erase || hover.remove ? [255, 80, 60] : [255, 220, 80];
+    for (const [dx, dy] of cubePixels(s)) {
+      const x = px + dx, y = py + dy;
+      if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      const q = y * W + x, a = (dx + dy + Math.floor(animT * 6)) % 3 === 0 ? 0.75 : 0.35;
+      fd[q*4] = fd[q*4] * (1 - a) + col[0] * a; fd[q*4+1] = fd[q*4+1] * (1 - a) + col[1] * a; fd[q*4+2] = fd[q*4+2] * (1 - a) + col[2] * a;
+    }
+  }
+  // outside building: the block under the pointer, and the one whose menu is open, get an outline
+  // the area being picked (bright) or mined (dim), orange
+  for (const [box, a] of [[S.out && S.area && !areaSel ? S.area : null, 0.3], [areaBox(), 0.55]]) {
+    if (!box) continue;
+    for (const cell of boxShown(box, false).slice(0, 2048)) {
+      const sc = toScreen(cell.x + 0.5, cell.y + 1, cell.z + 0.5), px = Math.round(sc.x) - 2 * s, py = Math.round(sc.y) - s;
+      for (const [dx, dy, edge] of cubeEdges(s)) {
+        const x = px + dx, y = py + dy;
+        if (x < 0 || y < 0 || x >= W || y >= H) continue;
+        const q = y * W + x, k = edge ? Math.min(1, a + 0.35) : a;
+        fd[q*4] = fd[q*4] * (1 - k) + 255 * k; fd[q*4+1] = fd[q*4+1] * (1 - k) + 150 * k; fd[q*4+2] = fd[q*4+2] * (1 - k) + 40 * k;
+      }
+    }
+  }
+  const outlined = !$("menu").hidden && selected ? selected : !buildMode && !drag ? pointed : null;
+  if (placeAt && !buildMode && !drag && $("menu").hidden) {   // where a right-click puts the held block: a faint yellow cube
+    const sc = toScreen(placeAt.x + 0.5, placeAt.y + 1, placeAt.z + 0.5), px = Math.round(sc.x) - 2 * s, py = Math.round(sc.y) - s;
+    for (const [dx, dy, edge] of cubeEdges(s)) {
+      const x = px + dx, y = py + dy;
+      if (x < 0 || y < 0 || x >= W || y >= H || !edge && (dx + dy) % 2) continue;
+      const q = y * W + x, a = edge ? 0.7 : 0.18;
+      fd[q*4] = fd[q*4] * (1 - a) + 255 * a; fd[q*4+1] = fd[q*4+1] * (1 - a) + 220 * a; fd[q*4+2] = fd[q*4+2] * (1 - a) + 80 * a;
+    }
+  }
+  if (outlined) {
+    const sc = toScreen(outlined.x + 0.5, outlined.y + 1, outlined.z + 0.5), px = Math.round(sc.x) - 2 * s, py = Math.round(sc.y) - s;
+    const sel = outlined === selected, col = sel ? [255, 220, 80] : [255, 255, 255];
+    for (const [dx, dy, edge] of cubeEdges(s)) {
+      const x = px + dx, y = py + dy;
+      if (x < 0 || y < 0 || x >= W || y >= H) continue;
+      const q = y * W + x, a = edge ? (sel ? 0.95 : 0.8) : sel ? 0.22 : 0.12;
+      fd[q*4] = fd[q*4] * (1 - a) + col[0] * a; fd[q*4+1] = fd[q*4+1] * (1 - a) + col[1] * a; fd[q*4+2] = fd[q*4+2] * (1 - a) + col[2] * a;
+    }
+  }
+  g.putImageData(frame, 0, 0);
+  place(me, dt);
+}
+
+// ---- camera: the canvas is scaled by whole numbers and slid so the bot stays in the middle
+const viewEl = $("view"), tagsEl = $("tags");
+// The camera looks at a point in the world (not on the canvas), so loading a new area around the bot doesn't move
+// it, and it eases towards the bot by time, not by frames.
+let cam = null;
+function place(me, dt) {
+  const z = view.zoom, vw = viewEl.clientWidth, vh = viewEl.clientHeight;
+  cv.style.width = T.W * z + "px"; cv.style.height = T.H * z + "px";
+  if (me && (view.follow || !cam)) {
+    const want = { x: me.p.x, y: me.p.y + 1, z: me.p.z };
+    if (!cam || Math.abs(cam.x - want.x) + Math.abs(cam.z - want.z) > 200) cam = want;   // first frame, or a teleport
+    else {
+      const f = 1 - Math.exp(-dt * 12);
+      cam = { x: cam.x + (want.x - cam.x) * f, y: cam.y + (want.y - cam.y) * f, z: cam.z + (want.z - cam.z) * f };
+    }
+  }
+  const c = cam ? toScreen(cam.x, cam.y, cam.z) : { x: T.W / 2, y: T.H / 2 };
+  const tx = vw / 2 - c.x * z, ty = vh / 2 - c.y * z;
+  cv.style.transform = `translate(${tx}px, ${ty}px)`;
+  // name tags
+  const tags = [];
+  if (me) tags.push([S.name, me.s.x, me.top - 1, true]);
+  for (const e of S.entities || []) if (e.kind === "player" || e.kind === "bot") {
+    const p = lerpEntity(e.id, "e", e), s = toScreen(p.x, p.y, p.z);
+    tags.push([e.name, s.x, s.y - 7, false]);
+  }
+  while (tagsEl.children.length < tags.length) { const d = document.createElement("div"); d.className = "tag"; tagsEl.appendChild(d); }
+  while (tagsEl.children.length > tags.length) tagsEl.lastChild.remove();
+  tags.forEach(([name, x, y, mine], i) => {
+    const d = tagsEl.children[i];
+    if (d.textContent !== name) d.textContent = name;
+    d.classList.toggle("me", mine);
+    d.style.left = (tx + x * z) + "px"; d.style.top = (ty + y * z) + "px";
+  });
+  const bub = $("bubble");
+  if (S.out && S.status) { bub.hidden = false; if (bub.textContent !== S.status) bub.textContent = S.status; }
+  else bub.hidden = true;
+  lastTx = tx; lastTy = ty;
+}
+let lastTx = 0, lastTy = 0;
+
+// dragging moves the map (and stops following the bot); a click without a drag opens the block menu
+let drag = null;
+const mapXY = e => { const r = viewEl.getBoundingClientRect(); return [Math.floor((e.clientX - r.left - lastTx) / view.zoom), Math.floor((e.clientY - r.top - lastTy) / view.zoom)]; };
+// Touch: two fingers pinch to zoom and move the map; holding a finger still is a right-click (put down the block it
+// holds, or erase while building); the Rectangle button stands in for Shift while building.
+const touches = new Map();
+let pinch = null, longTimer = null;
+const isTouch = e => e.pointerType === "touch" || e.pointerType === "pen";
+function twoFingers() { const [a, b] = [...touches.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2 }; }
+function panBy(dx, dy) {   // the map moved (dx, dy) screen pixels under your finger
+  if (view.top && topCam) {
+    const c = cellPx();
+    topCam = { u: topCam.u - dx / c, v: topCam.v - dy / c };
+  } else if (view.side && sideCam) {
+    const c = cellPx();
+    sideCam = { h: sideCam.h - dx / c, y: sideCam.y + dy / c };
+  } else if (cam && T) {   // move the camera's point in the world the other way, on the ground plane
+    const z = view.zoom, s = T.s, mx = dx / z, my = dy / z;
+    const du = (mx / (2 * s) + my / s) / 2, dv = (my / s - mx / (2 * s)) / 2, nu = T.normals[2], nv = T.normals[1];
+    cam = { x: cam.x - du * nu[0] - dv * nv[0], y: cam.y, z: cam.z - du * nu[2] - dv * nv[2] };
+  } else return;
+  view.follow = false; $("followBtn").setAttribute("aria-pressed", "false");
+}
+let rectMode = false;   // the Rectangle button: a drag marks a rectangle (like Shift + drag)
+viewEl.addEventListener("pointerdown", e => {
+  if (e.target.closest("#menu, #box3Bar")) return;
+  if (isTouch(e)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (touches.size >= 2) {   // a second finger: pinch (whatever the first one started is dropped)
+    clearTimeout(longTimer);
+    if (drag && drag.rect) hover = null;
+    drag = null;
+    const f = twoFingers();
+    pinch = { ...f, zoom: view.zoom, lx: f.mx, ly: f.my };
+    viewEl.setPointerCapture(e.pointerId);
+    return;
+  }
+  const rectDrag = buildMode && (e.shiftKey || rectMode);
+  if (areaMode && e.button === 0) {   // selecting an area to mine
+    const p = areaPoint(e);
+    if (p) {
+      areaSel = { a: p, b: p, side: !!view.side, o: orient(), D: view.side ? sliceD() : 0 };
+      drag = { sel: true }; viewEl.setPointerCapture(e.pointerId); showArea();
+      return;
+    }
+  }
+  if (view.top && rectDrag) {   // a rectangle of columns
+    const erase = e.button === 2 || buildTool === "erase", start = topCellAt(e);
+    if (start) { drag = { rect: true, top: true, start, erase, cells: [] }; viewEl.setPointerCapture(e.pointerId); return; }
+  }
+  if (view.side && rectDrag) {   // a rectangle in the slice
+    const erase = e.button === 2 || buildTool === "erase", start = sideCellAt(e);
+    if (start) { drag = { rect: true, side: true, start, erase, cells: [] }; viewEl.setPointerCapture(e.pointerId); return; }
+  }
+  if (!view.side && !view.top && rectDrag && T) {   // a rectangle on this layer
+    const erase = e.button === 2 || buildTool === "erase", [mx, my] = mapXY(e), start = buildTarget(mx, my, erase);
+    if (start) {
+      drag = { rect: true, start, erase, cells: [] };
+      viewEl.setPointerCapture(e.pointerId);
+      return;
+    }
+  }
+  drag = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, moved: false, touch: isTouch(e) };
+  viewEl.setPointerCapture(e.pointerId);
+  if (drag.touch && !areaMode) {   // held still: a right-click
+    const at = { clientX: e.clientX, clientY: e.clientY, button: 2 }, d = drag;
+    clearTimeout(longTimer);
+    longTimer = setTimeout(() => {
+      if (drag !== d || d.moved || touches.size !== 1) return;
+      d.long = true;
+      if (navigator.vibrate) navigator.vibrate(15);
+      if (view.side) sideClick(at); else if (view.top) topClick(at); else clickMap(at);
+    }, 500);
+  }
+});
+viewEl.addEventListener("pointermove", e => {
+  if (touches.has(e.pointerId)) touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (pinch && touches.size >= 2) {
+    const f = twoFingers();
+    view.zoom = Math.max(1, Math.min(10, Math.round(pinch.zoom * f.d / pinch.d)));
+    panBy(f.mx - pinch.lx, f.my - pinch.ly);
+    pinch.lx = f.mx; pinch.ly = f.my;
+    return;
+  }
+  if (!drag) return;
+  if (drag.sel) { const p = areaEnd(e, areaSel.a); if (p) { areaSel.b = p; showArea(); } return; }
+  if (drag.rect && drag.top) {
+    const end = topCellAt(e);
+    if (end) { drag.cells = topRect(drag.start, end, drag.erase); hover = { x: drag.start.x, y: 0, z: drag.start.z, cells: drag.cells, remove: drag.erase }; }
+    return;
+  }
+  if (drag.rect && drag.side) {
+    const end = sideCellAt(e);
+    if (end) { drag.cells = sideRect(drag.start, end, drag.erase); hover = { ...drag.start.w, cells: drag.cells, remove: drag.erase }; }
+    return;
+  }
+  if (drag.rect) {
+    const [mx, my] = mapXY(e);
+    drag.cells = rectCells(drag.start, mx, my, drag.erase);
+    hover = { x: drag.start.x, y: drag.start.y, z: drag.start.z, cells: drag.cells, remove: drag.erase };
+    return;
+  }
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (Math.abs(dx) + Math.abs(dy) > (drag.touch ? 10 : 4)) { drag.moved = true; viewEl.classList.add("dragging"); }
+  if (drag.moved) panBy(e.clientX - drag.lx, e.clientY - drag.ly);
+  drag.lx = e.clientX; drag.ly = e.clientY;
+});
+function fingerUp(e) {
+  touches.delete(e.pointerId);
+  clearTimeout(longTimer);
+  if (pinch) { if (touches.size < 2) { pinch = null; drag = null; saveView(); } return true; }   // (no click after a pinch)
+  return false;
+}
+viewEl.addEventListener("pointercancel", e => { fingerUp(e); drag = null; viewEl.classList.remove("dragging"); });
+viewEl.addEventListener("pointerup", e => {
+  viewEl.classList.remove("dragging");
+  if (fingerUp(e)) return;
+  const d = drag; drag = null;
+  if (d && d.long) return;   // the hold already did its right-click
+  if (d && d.sel) return;
+  if (d && d.rect && d.top) { const end = topCellAt(e); applyRect(end ? topRect(d.start, end, d.erase) : d.cells); hover = null; return; }
+  if (d && d.rect && d.side) { const end = sideCellAt(e); applyRect(end ? sideRect(d.start, end, d.erase) : d.cells); hover = null; return; }
+  if (d && d.rect) { const [mx, my] = mapXY(e); applyRect(rectCells(d.start, mx, my, d.erase)); hover = null; return; }
+  if (!d || d.moved) { if (d && d.moved) { view.follow = false; $("followBtn").setAttribute("aria-pressed", "false"); } return; }
+  if (areaMode) return;   // (a right-click there moves the map only)
+  if (view.side) sideClick(e); else if (view.top) topClick(e); else clickMap(e);
+});
+$("followBtn").onclick = () => { if (view.d3) d3Follow(); view.follow = true; $("followBtn").setAttribute("aria-pressed", "true"); };
+$("zoomIn").onclick = () => { if (view.d3) { zoomCentre(1); return; } view.zoom = Math.min(10, view.zoom + 1); saveView(); };
+$("zoomOut").onclick = () => { if (view.d3) { zoomCentre(-1); return; } view.zoom = Math.max(1, view.zoom - 1); saveView(); };
+$("rotL").onclick = () => { view.k = (view.k + 3) & 3; terrainDirty = true; sideCam = null; showCut(); saveView(); };
+$("rotR").onclick = () => { view.k = (view.k + 1) & 3; terrainDirty = true; sideCam = null; showCut(); saveView(); };
+const CUTS = ["auto", "on", "off"];
+const showCut = () => $("cutBtn").textContent = view.side
+  ? `Slice: ${orient().d} ${sliceD()}` + (view.sliceOff ? ` (${view.sliceOff > 0 ? "+" : ""}${view.sliceOff})` : "")
+  : view.cut === "layer" ? "Layer: y " + view.layer : "Cut: " + view.cut;
+// slicing the map a layer at a time (like Dwarf Fortress or Timberborn): what's at the slice is seen from above,
+// so you can click straight down into a hole or the rock under the bot
+function stepLayer(d) {
+  if (view.side) { view.sliceOff = (view.sliceOff || 0) + d; hover = null; showCut(); return; }   // the slice: further in or out
+  if (!A) return;
+  const now = view.cut === "layer" ? view.layer : A.y0 + Math.min(A.sy - 1, cutLevel(A));
+  view.layer = Math.max(A.y0, Math.min(A.y0 + A.sy - 1, now + d));
+  view.cut = "layer"; showCut(); terrainDirty = true; urgentRaster = true; saveView();
+}
+$("layerDown").onclick = () => stepLayer(-1);
+$("layerUp").onclick = () => stepLayer(1);
+document.addEventListener("keydown", e => {
+  if (e.target.closest("input, textarea, select")) return;
+  if (e.key === "PageDown") { e.preventDefault(); stepLayer(-1); }
+  else if (e.key === "PageUp") { e.preventDefault(); stepLayer(1); }
+});
+const showDetail = () => $("detailBtn").textContent = "Detail: " + 4 * (view.detail || 2) + " px";
+$("detailBtn").onclick = () => {   // keep the map about the same size on screen
+  const old = view.detail || 2; view.detail = old % 3 + 1;
+  view.zoom = Math.max(1, Math.round(view.zoom * old / view.detail));
+  showDetail(); terrainDirty = true; saveView();
+};
+$("cutBtn").onclick = () => { if (view.side) { view.sliceOff = 0; showCut(); return; } view.cut = CUTS[(CUTS.indexOf(view.cut) + 1) % 3]; showCut(); terrainDirty = true; saveView(); };   // (from a layer: back to auto)
+viewEl.addEventListener("contextmenu", e => e.preventDefault());   // right-click erases (building) or places (otherwise)
+viewEl.addEventListener("wheel", e => { e.preventDefault(); if (e.shiftKey) { stepLayer(e.deltaY < 0 || e.deltaX < 0 ? 1 : -1); return; } view.zoom = Math.max(1, Math.min(10, view.zoom + (e.deltaY < 0 ? 1 : -1))); saveView(); }, { passive: false });
+
+const BLOCKNAMES = { 1: "stone", 2: "grass", 3: "dirt", 4: "cobblestone", 12: "sand", 13: "gravel", 14: "gold ore", 15: "iron ore",
+  16: "coal ore", 17: "log", 18: "leaves", 21: "lapis ore", 24: "sandstone", 54: "chest", 56: "diamond ore", 73: "redstone ore",
+  74: "redstone ore", 80: "snow block", 82: "clay", 87: "netherrack", 88: "soul sand", 89: "glowstone", 255: "unexplored rock" };
+function clickMap(e) {
+  const menu = $("menu");
+  menu.hidden = true;
+  if (!T || !S) return;
+  const r = viewEl.getBoundingClientRect();
+  const mx = Math.floor((e.clientX - r.left - lastTx) / view.zoom), my = Math.floor((e.clientY - r.top - lastTy) / view.zoom);
+  if (mx < 0 || my < 0 || mx >= T.W || my >= T.H) return;
+  if (buildMode) { buildClick(mx, my, e.button === 2 || buildTool === "erase"); return; }
+  if (!S.out) return;
+  if (e.button === 2) { placeNow(supported(placeTarget(mx, my))); return; }   // right-click: put the held block there
+  // a mob under the click: attack it
+  const mob = (S.entities || []).filter(e => e.kind === "mob").map(e => {
+    const p = lerpEntity(e.id, "e", e), sc = toScreen(p.x, p.y, p.z);
+    return { e, d: Math.hypot(mx - sc.x, my - (sc.y - 3 * T.s)) };
+  }).filter(m => m.d < 5 * T.s).sort((a, b) => a.d - b.d)[0];
+  if (mob) { mobMenu(e, mob.e); return; }
+  const picked = T.pick[my * T.W + mx];
+  if (picked < 0) return;
+  const idx = picked & (GHOST - 1);
+  const x = idx % A.sx, z = Math.floor(idx / A.sx) % A.sz, y = Math.floor(idx / (A.sx * A.sz));
+  blockMenu(e, x + A.x0, y + A.y0, z + A.z0, A.ids[idx], 2 * T.s * view.zoom + 8, supported(placeTarget(mx, my)));
+}
+// the menu for a mob: attack it
+function mobMenu(e, mob) {
+  const menu = $("menu"), r = viewEl.getBoundingClientRect();
+  menu.innerHTML = "";
+  const p = document.createElement("p"); p.className = "dim";
+  p.textContent = mob.name[0].toUpperCase() + mob.name.slice(1); menu.appendChild(p);
+  const add = (label, fn, cls) => { const b = document.createElement("button"); b.textContent = label; if (cls) b.className = cls; b.onclick = () => { menu.hidden = true; fn(); }; menu.appendChild(b); };
+  const hit = () => { if (typeof attacked3 !== "undefined") attacked3.add(mob.id); };   // (the 3D view colours it)
+  // (real time: it keeps hitting it, and the monsters around it, till they're gone)
+  add("Attack", () => { hit(); order("attack", [String(mob.id)]); }, "go");
+  add("Close", () => {});
+  menu.hidden = false;
+  const left = Math.min(e.clientX - r.left + 8, r.width - menu.offsetWidth - 4), top = Math.min(e.clientY - r.top + 8, r.height - menu.offsetHeight - 4);
+  menu.style.left = Math.max(4, left) + "px"; menu.style.top = Math.max(4, top) + "px";
+}
+// the menu for a block: walk there, mine it... (gap: how far beside the click it opens, to keep the block in sight)
+function blockMenu(e, wx, wy, wz, id, gap, placeT) {
+  const menu = $("menu"), r = viewEl.getBoundingClientRect();
+  const name = BLOCKNAMES[id] || (id === 0 ? "air" : CLEAR[id] ? "ground" : "block");
+  selected = { x: wx, y: wy, z: wz };   // outlined while its menu is open
+  menu.innerHTML = "";
+  const p = document.createElement("p"); p.className = "dim"; p.textContent = `${name} at ${wx} ${wy} ${wz}`; menu.appendChild(p);
+  const add = (label, fn, cls) => { const b = document.createElement("button"); b.textContent = label; if (cls) b.className = cls; b.onclick = () => { menu.hidden = true; fn(); }; menu.appendChild(b); };
+  // (mining lots of one kind is in the Orders panel; here it's just this block)
+  if ((!CLEAR[id] || SMALL.has(id)) && id !== 0 && id !== 254 && id !== 7) add("Mine block", () => order("dig", [String(wx), String(wy), String(wz)]), "go");
+  const hb = heldBlock();
+  if (hb && placeT) add(`Place ${hb.name}`, () => order("place", [String(placeT.x), String(placeT.y), String(placeT.z)]), "go");
+  add("Walk here", () => order("goto", [String(wx), String(CLEAR[id] ? wy : wy + 1), String(wz)]));
+  if (id === 54) add("Make this home", () => order("sethome", [String(wx), String(wy), String(wz)]), "go");
+  if (id === 64) add("Open / close door", () => order("door", [String(wx), String(wy), String(wz)]), "go");
+  if (id === 26) {
+    if (isNight()) add("Sleep here", () => order("sleep", [String(wx), String(wy), String(wz)]), "go");
+    else { const b = document.createElement("button"); b.textContent = "Sleep (only at night)"; b.disabled = true; menu.appendChild(b); }
+  }
+  add("Close", () => {});
+  menu.hidden = false;
+  // beside the block, not over it (it stays outlined while the menu is open): right of it, or left if there's no room
+  const cx = e.clientX - r.left, cy = e.clientY - r.top;
+  const left = cx + gap + menu.offsetWidth <= r.width - 4 ? cx + gap : cx - gap - menu.offsetWidth;
+  const top = Math.min(cy - menu.offsetHeight / 3, r.height - menu.offsetHeight - 4);
+  menu.style.left = Math.max(4, left) + "px"; menu.style.top = Math.max(4, top) + "px";
+}
+
+
+// ---------------------------------------------------------------- side view
+// A cross-section like Terraria's: one vertical slice of the world through the bot, seen from the side, with the
+// rock under it, so digging down is pointing at the block you want. Behind open cells the next block back shows as
+// a dim back wall. Unexplored rock stays dark (the server doesn't say what's in it).
+const sideCv = $("sideCv"), sg = sideCv.getContext("2d");
+let sideCam = null;
+// the four ways of looking: h runs left to right on screen, d is the depth (the slice is one value of d)
+const ORIENT = [{ h: "x", hs: 1, d: "z", ds: 1 }, { h: "z", hs: -1, d: "x", ds: 1 }, { h: "x", hs: -1, d: "z", ds: -1 }, { h: "z", hs: 1, d: "x", ds: -1 }];
+const orient = () => ORIENT[view.k & 3];
+const cellPx = () => 4 + 4 * view.zoom;
+const toCell = (o, v) => o.hs === 1 ? v : -v - 1;           // world block coordinate along h -> screen column
+function sliceD() { const o = orient(); return Math.floor(S ? S[o.d] : 0) + (view.sliceOff || 0); }
+function cellWorld(H, Y, D) { const o = orient(), w = { y: Y }; w[o.h] = toCell(o, H); w[o.d] = D; return w; }
+function areaIdx(x, y, z) {
+  const a = A; if (!a) return -1;
+  const lx = x - a.x0, ly = y - a.y0, lz = z - a.z0;
+  return lx < 0 || ly < 0 || lz < 0 || lx >= a.sx || ly >= a.sy || lz >= a.sz ? -1 : (ly * a.sz + lz) * a.sx + lx;
+}
+const sideTiles = new Map();
+function sideTile(id, meta) {   // the block's side, 16 x 16
+  const k = id + ":" + (id === 35 || id === 17 ? meta : 0);
+  if (!sideTiles.has(k)) {
+    const c = document.createElement("canvas"); c.width = c.height = 16;
+    const cg = c.getContext("2d"), img = cg.createImageData(16, 16), t = faceTex(id, meta, 1, 16);
+    t.forEach((p, i) => { img.data[i*4] = p[0]; img.data[i*4+1] = p[1]; img.data[i*4+2] = p[2]; img.data[i*4+3] = p[3] * 255; });
+    cg.putImageData(img, 0, 0); sideTiles.set(k, c);
+  }
+  return sideTiles.get(k);
+}
+function smallIcon(id, meta) { const k = id + ":" + meta; if (!iconCache.has(k)) iconCache.set(k, iconCanvas(id, meta)); return iconCache.get(k); }
+
+function drawSide(dt) {
+  const vw = viewEl.clientWidth, vh = viewEl.clientHeight;
+  if (sideCv.width !== vw || sideCv.height !== vh) { sideCv.width = vw; sideCv.height = vh; }
+  if (!A || !S) return;
+  const o = orient(), D = sliceD(), c = cellPx();
+  const me = S.out && S.hp > 0 ? lerpEntity(0, "me", S) : null;
+  if (me && (view.follow || !sideCam) && !(drag && drag.rect)) {   // (held still while you mark a rectangle)
+    const want = { h: me[o.h] * o.hs, y: me.y - 4 };   // a little below the bot: what you dig into matters more than sky
+    if (!sideCam || Math.abs(sideCam.h - want.h) + Math.abs(sideCam.y - want.y) > 100) sideCam = want;
+    else { const f = 1 - Math.exp(-dt * 12); sideCam.h += (want.h - sideCam.h) * f; sideCam.y += (want.y - sideCam.y) * f; }
+  }
+  if (!sideCam) sideCam = { h: S[o.h] * o.hs, y: S.y - 4 };
+  cam = { y: sideCam.y }; cam[o.h] = sideCam.h * o.hs; cam[o.d] = D + 0.5;   // (so the area loads around what you see)
+  const L = sky(worldTime(), A.dim), bg = L.bg.map(Math.round);
+  const sx = H => Math.round(vw / 2 + (H - sideCam.h) * c), sy = Y => Math.round(vh / 2 - (Y - sideCam.y) * c);
+  const lightOf = i => { if (i < 0) return 0.15; const l = A.light[i]; return Math.max(BRIGHT[Math.max(0, (l >> 4) - L.subtract)], BRIGHT[l & 15]); };
+  sg.imageSmoothingEnabled = false;
+  sg.fillStyle = css(bg); sg.fillRect(0, 0, vw, vh);
+  const h0 = Math.floor(sideCam.h - vw / 2 / c) - 1, h1 = Math.ceil(sideCam.h + vw / 2 / c) + 1;
+  const y0 = Math.floor(sideCam.y - vh / 2 / c) - 1, y1 = Math.ceil(sideCam.y + vh / 2 / c) + 1;
+  const shade = (X, Yp, w, h, b) => { if (b < 0.99) { sg.fillStyle = `rgba(0,0,0,${(1 - b).toFixed(2)})`; sg.fillRect(X, Yp, w, h); } };
+  for (let Y = y0; Y <= y1; Y++) for (let H = h0; H <= h1; H++) {
+    const w = cellWorld(H, Y, D), i = areaIdx(w.x, Y, w.z);
+    if (i < 0) continue;
+    const id = A.ids[i], X = sx(H), Yp = sy(Y + 1), cw = sx(H + 1) - X, ch = sy(Y) - Yp;
+    if (id === 254) continue;
+    if (id === 255) {   // unexplored rock: dark, with a faint grid so you can point at one block
+      const k = (H + Y) & 1 ? 1.12 : 0.92;
+      sg.fillStyle = css([34 * k, 31 * k, 40 * k]); sg.fillRect(X, Yp, cw, ch);
+      continue;
+    }
+    if (CLEAR[id] || id === 18 || id === 20 || WATER.has(id)) {   // open: the back wall (or the sky)
+      const here = lightOf(i);
+      for (let k = 1; k <= 8; k++) {
+        const bw = cellWorld(H, Y, D + o.ds * k), j = areaIdx(bw.x, Y, bw.z);
+        if (j < 0) break;
+        const bid = A.ids[j];
+        if (bid === 255 || bid === 254) { sg.fillStyle = css([22, 20, 26]); sg.fillRect(X, Yp, cw, ch); shade(X, Yp, cw, ch, 0.4 + here * 0.6); break; }
+        if (!CLEAR[bid] && !WATER.has(bid)) { sg.drawImage(sideTile(bid, A.meta[j]), X, Yp, cw, ch); shade(X, Yp, cw, ch, here * 0.5); break; }
+        if (k === 8 && (A.light[i] >> 4) < 12) { sg.fillStyle = css([22, 20, 26]); sg.fillRect(X, Yp, cw, ch); shade(X, Yp, cw, ch, 0.4 + here * 0.6); }
+      }
+    }
+    if (id === 0) continue;
+    if (WATER.has(id)) { sg.fillStyle = "rgba(40,90,210,0.55)"; sg.fillRect(X, Yp, cw, ch); continue; }
+    if (SMALL.has(id)) { sg.drawImage(smallIcon(id, A.meta[i]), X, Yp, cw, ch); continue; }
+    sg.drawImage(sideTile(id, A.meta[i]), X, Yp, cw, ch);
+    if (LAVA.has(id) || id === 89) continue;   // they glow
+    let b = 0.15;   // a solid block is lit by the open cells around it
+    for (const [dh, dy, dd] of [[0, 0, -o.ds], [1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0]]) {
+      const nw = cellWorld(H + dh, Y + dy, D + dd), j = areaIdx(nw.x, nw.y, nw.z);
+      if (j >= 0 && (CLEAR[A.ids[j]] || WATER.has(A.ids[j]))) b = Math.max(b, lightOf(j));
+    }
+    shade(X, Yp, cw, ch, b);
+  }
+  // the plan in this slice: see-through blocks still to build, red ones to take away
+  for (const p of plan.values()) {
+    if (p[o.d] !== D) continue;
+    const H = toCell(o, p[o.h]), X = sx(H), Yp = sy(p.y + 1), cw = sx(H + 1) - X;
+    if (p.id === 0) { sg.fillStyle = "rgba(255,70,50,0.45)"; sg.fillRect(X, Yp, cw, cw); sg.strokeStyle = "rgba(255,90,60,0.9)"; sg.lineWidth = 2; sg.strokeRect(X + 1, Yp + 1, cw - 2, cw - 2); continue; }
+    const i = areaIdx(p.x, p.y, p.z);
+    if (i >= 0 && A.ids[i] === p.id) continue;   // built
+    sg.globalAlpha = 0.55; sg.drawImage(SMALL.has(p.id) ? smallIcon(p.id, p.m || 0) : sideTile(p.id, p.m || 0), X, Yp, cw, cw); sg.globalAlpha = 1;
+    sg.fillStyle = "rgba(90,170,255,0.25)"; sg.fillRect(X, Yp, cw, cw);
+    sg.strokeStyle = "rgba(190,225,255,0.9)"; sg.lineWidth = 1; sg.strokeRect(X + 0.5, Yp + 0.5, cw - 1, cw - 1);
+  }
+  // the area being picked (bright) or mined (dim)
+  for (const [box, a] of [[S.out && S.area && !areaSel ? S.area : null, 0.25], [areaBox(), 0.45]]) {
+    if (!box) continue;
+    for (const cell of boxShown(box, true)) {
+      const H = toCell(o, cell[o.h]), X = sx(H), Yp = sy(cell.y + 1), cw = sx(H + 1) - X;
+      sg.fillStyle = `rgba(255,150,40,${a})`; sg.fillRect(X, Yp, cw, cw);
+      sg.strokeStyle = "rgba(255,170,60,0.9)"; sg.lineWidth = 1; sg.strokeRect(X + 0.5, Yp + 0.5, cw - 1, cw - 1);
+    }
+  }
+  // the path ahead, and the block being dug
+  if (S.out) for (const p of S.path || []) if (p[o.d] === D) {
+    const H = toCell(o, p[o.h]); sg.fillStyle = "#ffe65a"; sg.fillRect(sx(H) + c / 2 - 2, sy(p.y) - 4, 4, 4);
+  }
+  if (S.out && S.dig && S.dig[o.d] === D) {
+    const H = toCell(o, S.dig[o.h]), X = sx(H), Yp = sy(S.dig.y + 1), n = Math.round(S.dig.progress * 40), q = c / 8;
+    sg.fillStyle = "rgba(20,16,14,0.85)";
+    for (let k = 0; k < n; k++) sg.fillRect(X + Math.floor(hash(k, 1, 2, 3) * 8) * q, Yp + Math.floor(hash(k, 4, 5, 6) * 8) * q, Math.ceil(q), Math.ceil(q));
+  }
+  // things and people near the slice
+  const px = Math.max(2, Math.round(c / 3));
+  const sprite = (sp, p, walk, alpha) => {
+    const rows = sp.rows.slice();
+    if (walk && Math.floor(animT * 6) % 2) rows[rows.length - 1] = rows[rows.length - 1].split("").reverse().join("");
+    const left = Math.round(vw / 2 + (p[o.h] * o.hs - sideCam.h) * c - sp.w * px / 2), top = Math.round(vh / 2 - (p.y - sideCam.y) * c) - rows.length * px;
+    const i = areaIdx(Math.floor(p.x), Math.floor(p.y + 0.5), Math.floor(p.z)), b = Math.max(0.45, lightOf(i));
+    sg.globalAlpha = alpha;
+    rows.forEach((row, ry) => [...row].forEach((ch, rx) => {
+      if (ch === " " || !sp.c[ch]) return;
+      const col = ch === sp.glow ? sp.c[ch] : sp.c[ch].map(v => v * b);
+      sg.fillStyle = css(col); sg.fillRect(left + rx * px, top + ry * px, px, px);
+    }));
+    sg.globalAlpha = 1;
+    return { x: left + sp.w * px / 2, top };
+  };
+  const tags = [];
+  for (const e of S.entities || []) {
+    const p = lerpEntity(e.id, "e", e);
+    if (Math.abs(p[o.d] - (D + 0.5)) > 1.6) continue;
+    if (e.kind === "item") {   // its picture, small and bobbing, like a dropped item in the game
+      const size = Math.round(c * 0.45), bob = Math.sin(animT * 3 + e.id) * c * 0.06;
+      sg.drawImage(smallIcon(e.item, 0), Math.round(vw / 2 + (p[o.h] * o.hs - sideCam.h) * c - size / 2), Math.round(vh / 2 - (p.y - sideCam.y) * c - size - c * 0.1 + bob), size, size);
+      continue;
+    }
+    const name = e.kind === "mob" ? (SPR[e.name] ? e.name : "mob") : e.kind === "bot" ? "other" : "player";
+    const at = sprite(e.skin ? skinSprite(e.skin, e.kind === "bot") : SPR[name] || SPR.mob, p, true, 1);
+    if (e.kind === "player" || e.kind === "bot") tags.push([e.name, at.x, at.top - 4, false]);
+  }
+  if (me) {
+    const at = sprite(S.skin ? skinSprite(S.skin, true) : SPR.bot, me, S.anim === "walk", Math.abs(me[o.d] - (D + 0.5)) > 1.6 ? 0.35 : 1);
+    if (S.anim === "mine" || S.anim === "fight") {   // the hand (its skin's) and the tool, swinging towards what it works on
+      const up = Math.floor(animT * 8) % 2 === 0, tx = S.dig ? S.dig[o.h] * o.hs + 0.5 : me[o.h] * o.hs + 1;
+      const side = tx >= me[o.h] * o.hs ? 1 : -1, ax = at.x + (side > 0 ? 1.5 * px : -2.5 * px);
+      const held = heldItem();
+      if (held) {   // the real picture of what it holds, gripped at the handle, swinging
+        const size = Math.round(c * 0.8);
+        sg.save();
+        sg.translate(ax + px / 2, at.top + 3.5 * px); sg.scale(side, 1); sg.rotate(up ? -0.7 : 0.5);
+        sg.drawImage(smallIcon(held.id, held.meta), -size * 0.2, -size * 0.8, size, size);
+        sg.restore();
+      }
+      sg.fillStyle = css(handColour()); sg.fillRect(ax, at.top + 3 * px, px, px);   // the hand (its skin's), over the grip
+    }
+    tags.unshift([S.name, at.x, at.top - 4, true]);
+  }
+  // what the pointer is on, what's selected, what a build click would do
+  const outline = (w, col, fill) => {
+    const H = toCell(o, w[o.h]), X = sx(H), Yp = sy(w.y + 1), cw = sx(H + 1) - X;
+    if (fill) { sg.fillStyle = fill; sg.fillRect(X, Yp, cw, cw); }
+    sg.strokeStyle = col; sg.lineWidth = 2; sg.strokeRect(X + 1, Yp + 1, cw - 2, cw - 2);
+  };
+  if (buildMode && hover) for (const cell of hover.cells || [hover]) outline(cell, hover.erase || hover.remove ? "#ff5a3c" : "#ffdc50", hover.erase || hover.remove ? "rgba(255,80,60,0.3)" : "rgba(255,220,80,0.3)");
+  const outlined = !$("menu").hidden && selected ? selected : !buildMode && !drag ? pointed : null;
+  if (placeAt && !buildMode && !drag && $("menu").hidden && placeAt[o.d] === D) {   // where a right-click puts the held block
+    const H = toCell(o, placeAt[o.h]), X = sx(H), Yp = sy(placeAt.y + 1), cw = sx(H + 1) - X;
+    const hb = heldBlock();
+    if (hb) { sg.globalAlpha = 0.5; sg.drawImage(SMALL.has(hb.id) ? smallIcon(hb.id, hb.meta) : sideTile(hb.id, hb.meta), X, Yp, cw, cw); sg.globalAlpha = 1; }
+    sg.setLineDash([4, 3]); sg.strokeStyle = "#ffdc50"; sg.lineWidth = 2; sg.strokeRect(X + 2, Yp + 2, cw - 4, cw - 4); sg.setLineDash([]);
+  }
+  if (outlined && outlined[o.d] === D && !(placeAt && !buildMode && outlined === pointed)) outline(outlined, outlined === selected ? "#ffdc50" : "rgba(255,255,255,0.85)", outlined === selected ? "rgba(255,220,80,0.2)" : "rgba(255,255,255,0.1)");
+  // name tags and what it's doing
+  while (tagsEl.children.length < tags.length) { const d = document.createElement("div"); d.className = "tag"; tagsEl.appendChild(d); }
+  while (tagsEl.children.length > tags.length) tagsEl.lastChild.remove();
+  tags.forEach(([name, x, y, mine], i) => {
+    const d = tagsEl.children[i];
+    if (d.textContent !== name) d.textContent = name;
+    d.classList.toggle("me", mine); d.style.left = x + "px"; d.style.top = y + "px";
+  });
+  const bub = $("bubble");
+  if (S.out && S.status) { bub.hidden = false; if (bub.textContent !== S.status) bub.textContent = S.status; } else bub.hidden = true;
+}
+// where the pointer is in the side view
+function sideCellAt(e) {
+  if (!sideCam || !A) return null;
+  const r = viewEl.getBoundingClientRect(), c = cellPx(), vw = viewEl.clientWidth, vh = viewEl.clientHeight;
+  const H = Math.floor((e.clientX - r.left - vw / 2) / c + sideCam.h), Y = Math.floor((vh / 2 - (e.clientY - r.top)) / c + sideCam.y);
+  const w = cellWorld(H, Y, sliceD());
+  return { H, Y, w, i: areaIdx(w.x, w.y, w.z) };
+}
+// what a build click on one cell does (the same rules as on the map)
+function cellAction(w, erase) {
+  const i = areaIdx(w.x, w.y, w.z);
+  if (i < 0) return null;
+  const id = A.ids[i], planned = plan.get(pkey(w.x, w.y, w.z));
+  if (erase) {
+    if (planned) return { x: w.x, y: w.y, z: w.z, erase: true };
+    if (id === 0 || id === 254 || id === 7 || CLEAR[id] && !SMALL.has(id)) return null;
+    return { x: w.x, y: w.y, z: w.z, remove: true };
+  }
+  if (!heldBlock() || !(id === 0 || SMALL.has(id) || WATER.has(id))) return null;
+  return { x: w.x, y: w.y, z: w.z };
+}
+function sideTarget(cell, erase) {
+  if (!cell) return null;
+  const t = cellAction(cell.w, erase);
+  if (t && !erase && buildTool === "fill") {   // and everything open under it
+    t.cells = [{ x: t.x, y: t.y, z: t.z }];
+    for (let y = t.y - 1; y >= 1 && t.cells.length < 32; y--) {
+      const c = cellAction({ x: t.x, y, z: t.z }, false);
+      if (!c) break;
+      t.cells.push(c);
+    }
+  }
+  return t;
+}
+function sideRect(start, end, erase) {   // every cell of the rectangle between two cells of the slice
+  const cells = [];
+  for (let Y = Math.min(start.Y, end.Y); Y <= Math.max(start.Y, end.Y); Y++)
+    for (let H = Math.min(start.H, end.H); H <= Math.max(start.H, end.H) && cells.length < 1024; H++) {
+      const t = cellAction(cellWorld(H, Y, sliceD()), erase);
+      if (t) cells.push(t);
+    }
+  return cells;
+}
+function sideClick(e) {
+  const menu = $("menu");
+  menu.hidden = true;
+  const cell = sideCellAt(e);
+  if (!cell || cell.i < 0) return;
+  if (buildMode) { applyTarget(sideTarget(cell, e.button === 2 || buildTool === "erase")); return; }
+  if (!S.out) return;
+  if (e.button === 2) { placeNow(supported(cellAction(cell.w, false))); return; }
+  const o = orient(), c = cellPx(), r = viewEl.getBoundingClientRect();
+  const mob = (S.entities || []).filter(m => m.kind === "mob").map(m => {
+    const p = lerpEntity(m.id, "e", m), dx = (p[o.h] * o.hs - sideCam.h) * c + viewEl.clientWidth / 2 - (e.clientX - r.left);
+    const dy = viewEl.clientHeight / 2 - (p.y + 0.8 - sideCam.y) * c - (e.clientY - r.top);
+    return { m, d: Math.hypot(dx, dy), near: Math.abs(p[o.d] - (sliceD() + 0.5)) < 1.6 };
+  }).filter(x => x.near && x.d < c).sort((a, b) => a.d - b.d)[0];
+  if (mob) { mobMenu(e, mob.m); return; }
+  blockMenu(e, cell.w.x, cell.w.y, cell.w.z, A.ids[cell.i], c / 2 + 8, supported(cellAction(cell.w, false)));
+}
+// the three views: the isometric map, the top view and the side view
+function setView(mode) {
+  const was = view.side || view.top || view.d3;
+  view.side = mode === "side"; view.top = mode === "top"; view.d3 = mode === "3d";
+  for (const [id, m] of [["isoBtn", "iso"], ["topBtn", "top"], ["sideBtn", "side"], ["d3Btn", "3d"]]) $(id).setAttribute("aria-pressed", mode === m);
+  const flat = view.side || view.top;
+  cv.hidden = flat || view.d3; sideCv.hidden = !flat; $("glCv").hidden = !view.d3;
+  for (const id of ["rotL", "rotR", "cutBtn", "layerDown", "layerUp", "detailBtn"]) $(id).hidden = view.d3;
+  $("toolShape").hidden = !view.d3; $("toolRect").textContent = view.d3 ? "Box" : "Rectangle";
+  if (view.d3) tagsEl.innerHTML = "";
+  if (typeof showBox3 === "function") { if (!view.d3) box3 = null; showBox3(); }
+  sideCam = null; topCam = null; hover = null; pointed = null; placeAt = null; $("menu").hidden = true;
+  if (was && !flat && !view.d3) { T = null; terrainDirty = true; urgentRaster = true; }
+  showCut(); saveView();
+}
+const setSide = on => setView(on ? "side" : "iso");
+$("isoBtn").onclick = () => setView("iso");
+$("topBtn").onclick = () => setView("top");
+$("sideBtn").onclick = () => setView("side");
+$("d3Btn").onclick = () => setView("3d");
+
+
+
+// ---------------------------------------------------------------- top view
+// Straight down, like a map or a floor plan: each column shows the highest block (under the cut or the layer you
+// sliced at), darker the lower it is, with a shadow where the ground steps down. Building here is painting cells:
+// on top of what's there, or with a layer picked (▼ ▲), on exactly that layer, so you can draw a floor plan and then
+// go a layer up for the next one.
+let topCam = null;
+const topMap = (x, z) => { switch (view.k & 3) { case 0: return [x, z]; case 1: return [-z, x]; case 2: return [-x, -z]; default: return [z, -x]; } };
+const topUnmap = (u, v) => { switch (view.k & 3) { case 0: return [u, v]; case 1: return [v, -u]; case 2: return [-u, -v]; default: return [-v, u]; } };
+const topTiles = new Map();
+function topTile(id, meta) {   // the block's top, 16 x 16
+  const k = id + ":" + (id === 35 || id === 17 ? meta : 0);
+  if (!topTiles.has(k)) {
+    const c = document.createElement("canvas"); c.width = c.height = 16;
+    const cg = c.getContext("2d"), img = cg.createImageData(16, 16), t = faceTex(id, meta, 0, 16);
+    t.forEach((p, i) => { img.data[i*4] = p[0]; img.data[i*4+1] = p[1]; img.data[i*4+2] = p[2]; img.data[i*4+3] = p[3] * 255; });
+    cg.putImageData(img, 0, 0); topTiles.set(k, c);
+  }
+  return topTiles.get(k);
+}
+const topCeil = () => A.y0 + Math.min(A.sy - 1, cutLevel(A));   // the highest y shown
+// the top of a column: the highest block at or under the ceiling (small things like torches ride on it)
+function colTop(x, z, ceil) {
+  let small = null;
+  for (let y = ceil; y >= A.y0; y--) {
+    const i = areaIdx(x, y, z);
+    if (i < 0) return null;
+    const id = A.ids[i];
+    if (id === 0) continue;
+    if (id === 254) return null;
+    if (SMALL.has(id) && id !== 78) { if (!small) small = { y, id, meta: A.meta[i] }; continue; }
+    return { y, id, i, small };
+  }
+  return null;
+}
+function topCellAt(e) {
+  if (!topCam || !A) return null;
+  const r = viewEl.getBoundingClientRect(), c = cellPx();
+  const u = (e.clientX - r.left - viewEl.clientWidth / 2) / c + topCam.u, v = (e.clientY - r.top - viewEl.clientHeight / 2) / c + topCam.v;
+  const [wx, wz] = topUnmap(u, v), x = Math.floor(wx), z = Math.floor(wz);
+  const ceil = topCeil(), top = colTop(x, z, ceil);
+  return { x, z, ceil, top };
+}
+// what a build click on a column does: on top of it, or on the layer you sliced at
+function topTarget(cell, erase) {
+  if (!cell) return null;
+  const layered = view.cut === "layer", { x, z, ceil, top } = cell;
+  if (erase) {
+    if (layered && plan.get(pkey(x, ceil, z))) return cellAction({ x, y: ceil, z }, true);
+    if (layered && solidAt(x, ceil, z)) return cellAction({ x, y: ceil, z }, true);
+    const planned = [...plan.values()].filter(p => p.x === x && p.z === z && p.y <= ceil && (!top || p.y > top.y)).sort((a, b) => b.y - a.y)[0];
+    if (planned) return { x, y: planned.y, z, erase: true };
+    return top ? cellAction({ x, y: top.y, z }, true) : null;
+  }
+  let y = layered ? ceil : top ? top.y + 1 : null;
+  if (!layered && top) {   // on top of what's planned there too, so a click stacks
+    for (const p of plan.values()) if (p.x === x && p.z === z && p.id && p.y >= y && p.y <= ceil) y = p.y + 1;
+  }
+  if (y === null || y > ceil + (layered ? 0 : 1)) return null;
+  const t = cellAction({ x, y, z }, false);
+  if (t && buildTool === "fill") {   // and everything open under it
+    t.cells = [{ x, y, z }];
+    for (let yy = y - 1; yy >= 1 && t.cells.length < 32; yy--) { const c = cellAction({ x, y: yy, z }, false); if (!c) break; t.cells.push(c); }
+  }
+  return t;
+}
+function topRect(start, end, erase) {
+  const cells = [];
+  for (let x = Math.min(start.x, end.x); x <= Math.max(start.x, end.x); x++)
+    for (let z = Math.min(start.z, end.z); z <= Math.max(start.z, end.z) && cells.length < 1024; z++) {
+      const t = topTarget({ x, z, ceil: start.ceil, top: colTop(x, z, start.ceil) }, erase);
+      if (t) for (const c of t.cells || [t]) cells.push(c);
+    }
+  return cells;
+}
+function topClick(e) {
+  const menu = $("menu");
+  menu.hidden = true;
+  const cell = topCellAt(e);
+  if (!cell) return;
+  if (buildMode) { applyTarget(topTarget(cell, e.button === 2 || buildTool === "erase")); return; }
+  if (!S.out) return;
+  const above = cell.top ? supported(cellAction({ x: cell.x, y: cell.top.y + 1, z: cell.z }, false)) : null;
+  if (e.button === 2) { placeNow(above); return; }
+  const mob = (S.entities || []).find(m => m.kind === "mob" && Math.floor(lerpEntity(m.id, "e", m).x) === cell.x && Math.floor(lerpEntity(m.id, "e", m).z) === cell.z);
+  if (mob) { mobMenu(e, mob); return; }
+  if (cell.top) blockMenu(e, cell.x, cell.top.y, cell.z, cell.top.id, cellPx() / 2 + 8, above);
+}
+
+function drawTop(dt) {
+  const vw = viewEl.clientWidth, vh = viewEl.clientHeight;
+  if (sideCv.width !== vw || sideCv.height !== vh) { sideCv.width = vw; sideCv.height = vh; }
+  if (!A || !S) return;
+  const c = cellPx(), me = S.out && S.hp > 0 ? lerpEntity(0, "me", S) : null;
+  if (me && (view.follow || !topCam) && !(drag && (drag.rect || drag.sel))) {
+    const [u, v] = topMap(me.x, me.z);
+    if (!topCam || Math.abs(topCam.u - u) + Math.abs(topCam.v - v) > 100) topCam = { u, v };
+    else { const f = 1 - Math.exp(-dt * 12); topCam.u += (u - topCam.u) * f; topCam.v += (v - topCam.v) * f; }
+  }
+  if (!topCam) { const [u, v] = topMap(S.x, S.z); topCam = { u, v }; }
+  { const [x, z] = topUnmap(topCam.u, topCam.v); cam = { x, y: S.y, z }; }   // (so the area loads around what you see)
+  const L = sky(worldTime(), A.dim), ceil = topCeil();
+  const ref = view.cut === "layer" ? ceil : Math.floor(S.y) - 1;   // the level shown at full brightness: the layer, or the bot's ground
+  const sxy = (u, v) => [Math.round(vw / 2 + (u - topCam.u) * c), Math.round(vh / 2 + (v - topCam.v) * c)];
+  const cellRect = (x, z) => { const [u, v] = topMap(x + 0.5, z + 0.5), [X, Y] = sxy(u - 0.5, v - 0.5), [X2, Y2] = sxy(u + 0.5, v + 0.5); return [X, Y, X2 - X, Y2 - Y]; };
+  const lightOf = i => { if (i < 0) return 1; const l = A.light[i]; return Math.max(BRIGHT[Math.max(0, (l >> 4) - L.subtract)], BRIGHT[l & 15]); };
+  sg.imageSmoothingEnabled = false;
+  sg.fillStyle = "#16141a"; sg.fillRect(0, 0, vw, vh);
+  // the columns in sight
+  const corners = [[0, 0], [vw, 0], [0, vh], [vw, vh]].map(([X, Y]) => topUnmap((X - vw / 2) / c + topCam.u, (Y - vh / 2) / c + topCam.v));
+  const x0 = Math.floor(Math.min(...corners.map(p => p[0]))) - 1, x1 = Math.ceil(Math.max(...corners.map(p => p[0]))) + 1;
+  const z0 = Math.floor(Math.min(...corners.map(p => p[1]))) - 1, z1 = Math.ceil(Math.max(...corners.map(p => p[1]))) + 1;
+  const tops = new Map();
+  for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) tops.set(x + "," + z, colTop(x, z, ceil));
+  const topAt = (x, z) => tops.has(x + "," + z) ? tops.get(x + "," + z) : colTop(x, z, ceil);
+  for (let x = x0; x <= x1; x++) for (let z = z0; z <= z1; z++) {
+    const t = topAt(x, z);
+    if (!t) continue;
+    const [X, Y, W, H] = cellRect(x, z);
+    if (t.id === 255) {   // unexplored rock cut open at the layer
+      const k = (x + z) & 1 ? 1.12 : 0.92;
+      sg.fillStyle = css([34 * k, 31 * k, 40 * k]); sg.fillRect(X, Y, W, H);
+      continue;
+    }
+    sg.drawImage(topTile(t.id, A.meta[t.i]), X, Y, W, H);
+    if (WATER.has(t.id)) { sg.fillStyle = "rgba(40,90,210,0.55)"; sg.fillRect(X, Y, W, H); }
+    const depth = Math.max(0.4, Math.min(1, 1 - (ref - t.y) * 0.05)), lit = LAVA.has(t.id) || t.id === 89 ? 1 : lightOf(areaIdx(x, t.y + 1, z));
+    const b = depth * Math.max(0.25, lit);
+    if (b < 0.99) { sg.fillStyle = `rgba(0,0,0,${(1 - b).toFixed(2)})`; sg.fillRect(X, Y, W, H); }
+    // a shadow along the sides where the next column is higher (so steps and walls show)
+    sg.fillStyle = "rgba(0,0,0,0.35)";
+    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const n = topAt(x + dx, z + dz);
+      if (!n || n.y <= t.y) continue;
+      const [nX, nY, nW, nH] = cellRect(x + dx, z + dz), th = Math.max(2, Math.round(c / 6));
+      if (nX > X) sg.fillRect(X + W - th, Y, th, H); else if (nX < X) sg.fillRect(X, Y, th, H);
+      else if (nY > Y) sg.fillRect(X, Y + H - th, W, th); else sg.fillRect(X, Y, W, th);
+    }
+    if (t.small) sg.drawImage(smallIcon(t.small.id, t.small.meta), X + W * 0.15, Y + H * 0.15, W * 0.7, H * 0.7);
+  }
+  // the plan: see-through blocks to build above the ground (the highest in each column), red ones to take away
+  const planTop = new Map();
+  for (const p of plan.values()) {
+    if (p.y > ceil || p.x < x0 || p.x > x1 || p.z < z0 || p.z > z1) continue;
+    const t = topAt(p.x, p.z), k = p.x + "," + p.z;
+    if (p.id === 0 ? t && t.y === p.y : (!t || p.y > t.y)) { const o = planTop.get(k); if (!o || p.y > o.y) planTop.set(k, p); }
+  }
+  for (const p of planTop.values()) {
+    const [X, Y, W, H] = cellRect(p.x, p.z);
+    if (p.id === 0) { sg.fillStyle = "rgba(255,70,50,0.45)"; sg.fillRect(X, Y, W, H); sg.strokeStyle = "rgba(255,90,60,0.9)"; sg.lineWidth = 2; sg.strokeRect(X + 1, Y + 1, W - 2, H - 2); continue; }
+    sg.globalAlpha = 0.6; sg.drawImage(SMALL.has(p.id) ? smallIcon(p.id, p.m || 0) : topTile(p.id, p.m || 0), X, Y, W, H); sg.globalAlpha = 1;
+    sg.fillStyle = "rgba(90,170,255,0.25)"; sg.fillRect(X, Y, W, H);
+    sg.strokeStyle = "rgba(190,225,255,0.9)"; sg.lineWidth = 1; sg.strokeRect(X + 0.5, Y + 0.5, W - 1, H - 1);
+  }
+  // the area being picked or mined
+  for (const [box, a] of [[S.out && S.area && !areaSel ? S.area : null, 0.25], [areaBox(), 0.45]]) {
+    if (!box) continue;
+    for (const cell of boxShown(box, false)) {
+      const [X, Y, W, H] = cellRect(cell.x, cell.z);
+      sg.fillStyle = `rgba(255,150,40,${a})`; sg.fillRect(X, Y, W, H);
+      sg.strokeStyle = "rgba(255,170,60,0.9)"; sg.lineWidth = 1; sg.strokeRect(X + 0.5, Y + 0.5, W - 1, H - 1);
+    }
+  }
+  // the path, and the block being dug
+  if (S.out) for (const p of S.path || []) { const [X, Y, W, H] = cellRect(p.x, p.z); sg.fillStyle = "#ffe65a"; sg.fillRect(X + W / 2 - 2, Y + H / 2 - 2, 4, 4); }
+  if (S.out && S.dig) {
+    const [X, Y, W] = cellRect(S.dig.x, S.dig.z), n = Math.round(S.dig.progress * 40), q = W / 8;
+    sg.fillStyle = "rgba(20,16,14,0.85)";
+    for (let k = 0; k < n; k++) sg.fillRect(X + Math.floor(hash(k, 1, 2, 3) * 8) * q, Y + Math.floor(hash(k, 4, 5, 6) * 8) * q, Math.ceil(q), Math.ceil(q));
+  }
+  // things and people, seen from above: a head (or a body) and a name
+  const tags = [];
+  const dot = (p, col, size) => {
+    const [u, v] = topMap(p.x, p.z), [X, Y] = sxy(u, v), s = Math.round(c * size);
+    sg.fillStyle = "rgba(0,0,0,0.35)"; sg.fillRect(X - s / 2 + 2, Y - s / 2 + 2, s, s);
+    sg.fillStyle = css(col); sg.fillRect(X - s / 2, Y - s / 2, s, s);
+    return [X, Y - s / 2];
+  };
+  for (const e of S.entities || []) {
+    const p = lerpEntity(e.id, "e", e);
+    if (p.y > ceil + 2) continue;   // (above the cut)
+    if (e.kind === "item") { const [u, v] = topMap(p.x, p.z), [X, Y] = sxy(u, v), s = Math.round(c * 0.4); sg.drawImage(smallIcon(e.item, 0), X - s / 2, Y - s / 2, s, s); continue; }
+    const sp = e.skin ? null : SPR[e.kind === "mob" ? e.name : "player"] || SPR.mob;
+    const col = e.skin && e.skin[0] ? [parseInt(e.skin[0].slice(1, 3), 16), parseInt(e.skin[0].slice(3, 5), 16), parseInt(e.skin[0].slice(5, 7), 16)] : sp ? sp.c[sp.rows[0].trim()[0]] || [200, 200, 200] : [200, 200, 200];
+    const [X, Y] = dot(p, col, e.kind === "mob" ? 0.7 : 0.6);
+    if (e.kind === "player" || e.kind === "bot") tags.push([e.name, X, Y - 18, false]);
+  }
+  if (me) { const [X, Y] = dot(me, [242, 201, 76], 0.65); tags.unshift([S.name, X, Y - 18, true]); }
+  // pointer, selection, build preview
+  const outline = (w, col, fill) => {
+    const [X, Y, W, H] = cellRect(w.x, w.z);
+    if (fill) { sg.fillStyle = fill; sg.fillRect(X, Y, W, H); }
+    sg.strokeStyle = col; sg.lineWidth = 2; sg.strokeRect(X + 1, Y + 1, W - 2, H - 2);
+  };
+  if (buildMode && hover) for (const cell of hover.cells || [hover]) outline(cell, hover.erase || hover.remove ? "#ff5a3c" : "#ffdc50", hover.erase || hover.remove ? "rgba(255,80,60,0.3)" : "rgba(255,220,80,0.3)");
+  if (placeAt && !buildMode && !drag && $("menu").hidden) {
+    const [X, Y, W, H] = cellRect(placeAt.x, placeAt.z), hb = heldBlock();
+    if (hb) { sg.globalAlpha = 0.5; sg.drawImage(SMALL.has(hb.id) ? smallIcon(hb.id, hb.meta) : topTile(hb.id, hb.meta), X, Y, W, H); sg.globalAlpha = 1; }
+    sg.setLineDash([4, 3]); sg.strokeStyle = "#ffdc50"; sg.lineWidth = 2; sg.strokeRect(X + 2, Y + 2, W - 4, H - 4); sg.setLineDash([]);
+  }
+  const outlined = !$("menu").hidden && selected ? selected : !buildMode && !drag && !placeAt ? pointed : null;
+  if (outlined) outline(outlined, outlined === selected ? "#ffdc50" : "rgba(255,255,255,0.85)", outlined === selected ? "rgba(255,220,80,0.2)" : "rgba(255,255,255,0.1)");
+  while (tagsEl.children.length < tags.length) { const d = document.createElement("div"); d.className = "tag"; tagsEl.appendChild(d); }
+  while (tagsEl.children.length > tags.length) tagsEl.lastChild.remove();
+  tags.forEach(([name, x, y, mine], i) => {
+    const d = tagsEl.children[i];
+    if (d.textContent !== name) d.textContent = name;
+    d.classList.toggle("me", mine); d.style.left = x + "px"; d.style.top = y + "px";
+  });
+  const bub = $("bubble");
+  if (S.out && S.status) { bub.hidden = false; if (bub.textContent !== S.status) bub.textContent = S.status; } else bub.hidden = true;
+}
+
+// ---------------------------------------------------------------- mining an area
+// Mine area: drag over blocks (on the map, on one layer; in the side view, in the slice), say how deep, and the
+// bot mines the box top layer first, row by row (a lawnmower sweep), so it hardly has to walk.
+let areaMode = false, areaSel = null;   // areaSel: two corners, and where they were picked (map layer or side slice)
+function setAreaMode(on) {
+  areaMode = on;
+  $("areaBtn").setAttribute("aria-pressed", on);
+  viewEl.classList.toggle("selecting", on);
+  if (on && buildMode) $("buildBtn").onclick();
+  if (!on) areaSel = null;
+  $("menu").hidden = true; showArea();
+}
+$("areaBtn").onclick = () => setAreaMode(!areaMode);
+function areaBox() {
+  if (!areaSel) return null;
+  const { a, b } = areaSel, n = Math.max(1, Math.min(16, Math.floor(+$("areaDepth").value) || 1));
+  const lo = { x: Math.min(a.x, b.x), y: Math.min(a.y, b.y), z: Math.min(a.z, b.z) }, hi = { x: Math.max(a.x, b.x), y: Math.max(a.y, b.y), z: Math.max(a.z, b.z) };
+  if (!areaSel.side) lo.y = hi.y - n + 1;   // down from the layer you picked
+  else { const o = areaSel.o, far = areaSel.D + o.ds * (n - 1); lo[o.d] = Math.min(areaSel.D, far); hi[o.d] = Math.max(areaSel.D, far); }   // into the screen
+  return { lo, hi };
+}
+const boxSize = b => (b.hi.x - b.lo.x + 1) * (b.hi.y - b.lo.y + 1) * (b.hi.z - b.lo.z + 1);
+const solidAt = (x, y, z) => { const i = areaIdx(x, y, z); if (i < 0) return false; const id = A.ids[i]; return id !== 0 && id !== 254 && !WATER.has(id) && !(CLEAR[id] && !SMALL.has(id)); };
+function showArea() {
+  const job = S && S.out && S.area, box = areaBox();
+  $("areaBar").hidden = !areaMode && !job;
+  $("areaDepthLabel").textContent = areaSel && areaSel.side ? "deep (into the screen)" : "layers deep";
+  $("areaDepth").hidden = $("areaDepthLabel").hidden = $("areaGo").hidden = $("areaCancel").hidden = !areaMode;
+  if (!areaMode && job) $("areaInfo").textContent = `Mining an area: ${job.done} of ${job.want}`;
+  else if (!box) $("areaInfo").textContent = "Drag over the blocks to mine (right-drag, or two fingers, moves the map)." + (job ? ` Now: ${job.done} of ${job.want}.` : "");
+  else {
+    const n = boxSize(box);
+    $("areaInfo").textContent = `${box.hi.x - box.lo.x + 1} × ${box.hi.z - box.lo.z + 1} × ${box.hi.y - box.lo.y + 1}: ${n} blocks` + (n > 4096 ? " (at most 4096)" : "");
+  }
+  $("areaGo").disabled = !box || boxSize(box) > 4096 || !S || !S.out;
+}
+$("areaDepth").oninput = showArea;
+$("areaGo").onclick = () => {
+  const b = areaBox();
+  if (!b) return;
+  order("minearea", [b.lo.x, b.lo.y, b.lo.z, b.hi.x, b.hi.y, b.hi.z].map(String));
+  setAreaMode(false);
+};
+$("areaCancel").onclick = () => { areaSel = null; showArea(); };
+function areaPoint(e) {   // the block under the pointer, to start a selection on
+  if (view.side) { const c = sideCellAt(e); return c && c.i >= 0 ? { x: c.w.x, y: c.w.y, z: c.w.z } : null; }
+  if (view.top) { const c = topCellAt(e); return c && c.top ? { x: c.x, y: c.top.y, z: c.z } : null; }
+  const [mx, my] = mapXY(e);
+  return blockAtPixel(mx, my);
+}
+function areaEnd(e, start) {   // the other corner: on the first one's layer (map) or slice (side view)
+  if (view.side) { const c = sideCellAt(e); return c ? { x: c.w.x, y: c.w.y, z: c.w.z } : null; }
+  if (view.top) { const c = topCellAt(e); return c ? { x: c.x, y: start.y, z: c.z } : null; }
+  const [mx, my] = mapXY(e), c = T && screenToCell(mx, my, start.y - T.area.y0);
+  return c ? { x: c.x, y: start.y, z: c.z } : null;
+}
+// the blocks of a box to show: on the map the top one still there in each column, in the side view those in the slice
+function boxShown(box, side) {
+  const out = [];
+  if (side) {
+    const o = orient(), D = sliceD();
+    if (D < box.lo[o.d] || D > box.hi[o.d]) return out;
+    for (let y = box.hi.y; y >= box.lo.y; y--) for (let h = box.lo[o.h]; h <= box.hi[o.h]; h++) {
+      const w = { y }; w[o.h] = h; w[o.d] = D;
+      if (solidAt(w.x, w.y, w.z)) out.push(w);
+    }
+    return out;
+  }
+  for (let x = box.lo.x; x <= box.hi.x; x++) for (let z = box.lo.z; z <= box.hi.z; z++)
+    for (let y = box.hi.y; y >= box.lo.y; y--) if (solidAt(x, y, z)) { out.push({ x, y, z }); break; }
+  return out;
+}
+
+// ---------------------------------------------------------------- go
+let pollGen = 0;
+function start() {
+  $("login").hidden = true; $("app").hidden = false;
+  showCut(); showDetail();
+  if (view.side) setView("side"); else if (view.top) setView("top"); else if (view.d3) setView("3d");
+  const gen = ++pollGen;          // signing in again stops the old loop
+  // every 250 ms while the bot is on the move (so it glides instead of jumping), every second otherwise
+  const loop = async () => {
+    if (gen !== pollGen) return;
+    await pollState();
+    const moving = S && S.out && (S.anim === "walk" || S.anim === "fall" || S.anim === "fight");
+    setTimeout(loop, moving ? 250 : 1000);
+  };
+  loop();
+}
+requestAnimationFrame(draw);
+if (token) start(); else { $("login").hidden = false; }
+</script>
+<script src="view3d.js"></script>
+</body>
+</html>

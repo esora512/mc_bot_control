@@ -557,7 +557,11 @@ func (m *BotManager) tickBot(w *level.World, b *Bot) {
 				b.hurtBy = "killed by a " + foe.GetName()
 			}
 			// real time: something hurt it from further off (an arrow): it goes after that, then back to its job
-			if foe := b.nearestFoe(w, 16); foe != nil && !b.NoDefend && b.Task.Kind != "fight" && !b.asleep {
+			by, hitByPlayer := w.Players[pl.LastAttacker]
+			hitByPlayer = hitByPlayer && pl.LastAttackedAt >= w.Tick-2 && by != pl && !by.IsBot && !strings.EqualFold(by.Username, b.Owner)
+			if hitByPlayer && !b.NoDefend && !b.asleep && (b.Task.Kind != "fight" || b.Task.Slot != int(by.GetEntityId())) {
+				b.fightBack(w, by)
+			} else if foe := b.nearestFoe(w, 16); foe != nil && !b.NoDefend && b.Task.Kind != "fight" && !b.asleep {
 				if _, err := b.attackOrder(w, []string{fmt.Sprint(foe.EntityId)}); err == nil {
 					b.event("Attacked: fighting back")
 				}

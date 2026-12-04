@@ -10,6 +10,7 @@ import (
 	"github.com/leNicDev/retromc/player"
 	"math"
 	"sort"
+	"strings"
 
 	"github.com/leNicDev/retromc/constants"
 	"github.com/leNicDev/retromc/crafting"
@@ -28,18 +29,77 @@ const (
 	botArrowDmg   = 4    // a Beta arrow's damage
 )
 
-// botShot: an arrow it shot, hitting mob at tick
+// botShot: an arrow it shot, hitting foe id at tick
 type botShot struct {
 	mob int32
 	at  int64
 }
 
+// foe: what it fights: a mob, or a player who hit it (with auto-defend on; never its owner)
+type foe struct {
+	m *entities.Mob
+	p *player.Player
+}
+
+// foeOf: the mob or player with that id (zero foe: neither)
+func foeOf(w *level.World, id int32) foe {
+	if m, ok := w.Entities[id].(*entities.Mob); ok {
+		return foe{m: m}
+	}
+	if p, ok := w.Players[id]; ok {
+		return foe{p: p}
+	}
+	return foe{}
+}
+
+func (f foe) none() bool { return f.m == nil && f.p == nil }
+func (f foe) id() int32 {
+	if f.m != nil {
+		return f.m.EntityId
+	}
+	return f.p.GetEntityId()
+}
+func (f foe) pos() (float64, float64, float64) {
+	if f.m != nil {
+		return f.m.X, f.m.Y, f.m.Z
+	}
+	return f.p.X, f.p.Y, f.p.Z
+}
+
+// alive: still there to fight, in dimension dim (a player in creative can't be hurt: that's over too)
+func (f foe) alive(dim int32) bool {
+	if f.m != nil {
+		return f.m.HP > 0 && f.m.Dimension == dim
+	}
+	return f.p != nil && f.p.HP > 0 && f.p.Dimension == dim && !f.p.IsCreative && !f.p.AuthPending
+}
+
+// called: how the log names it: "the Zombie", or a player's name
+func (f foe) called() string {
+	if f.m != nil {
+		return "the " + mobName(f.m)
+	}
+	return f.p.Username
+}
+func (f foe) hp() (int16, int16) {
+	if f.m != nil {
+		return max(0, f.m.HP), entities.MaxHealth(f.m.MobType)
+	}
+	return max(0, f.p.HP), 20
+}
+func distFoe(p *player.Player, f foe) float64 {
+	x, y, z := f.pos()
+	dx, dy, dz := x-p.X, y-p.Y, z-p.Z
+	return math.Sqrt(dx*dx + dy*dy + dz*dz)
+}
+
 // swing hits m with what it holds, like a player's attack (the item's damage, and wear on a tool or weapon), and
 // the other monsters within reach with it
-func (b *Bot) swing(w *level.World, m *entities.Mob) {
+func (b *Bot) swing(w *level.World, f foe) {
 	pl := b.pl
 	b.swungAt = Bots.tick
-	b.lookAt(m.X, m.Y+1, m.Z)
+	fx, fy, fz := f.pos()
+	b.lookAt(fx, fy+1, fz)
 	pl.MovementState.ArmSwing = true
 	b.anim = "fight"
 	dmg := int16(1)
@@ -59,16 +119,15 @@ func (b *Bot) swing(w *level.World, m *entities.Mob) {
 		}
 	}
 	// a sweep: what it aims at, and every other monster within reach, at once (it's often more than one)
-	hit := func(t *entities.Mob) { b.hitMob(w, t, dmg) }
-	hit(m)
+	b.hitFoe(w, f, dmg)
 	for _, e := range w.Entities {
 		o, ok := e.(*entities.Mob)
-		if !ok || o == m || o.HP <= 0 || o.Dimension != pl.Dimension || !isHostile(o) {
+		if !ok || o == f.m || o.HP <= 0 || o.Dimension != pl.Dimension || !isHostile(o) {
 			continue
 		}
 		dx, dy, dz := o.X-pl.X, o.Y-pl.Y, o.Z-pl.Z
 		if dx*dx+dy*dy+dz*dz <= botReach*botReach {
-			hit(o)
+			b.hitMob(w, o, dmg)
 		}
 	}
 }
@@ -103,7 +162,7 @@ func (b *Bot) defend(w *level.World) bool {
 		return false
 	}
 	if Bots.tick-b.swungAt >= botSwingTicks {
-		b.attack(w, m)
+		b.attack(w, foe{m: m})
 	}
 	b.status, b.anim = "Fighting off a "+mobName(m), "fight"
 	return true
@@ -144,19 +203,33 @@ func (b *Bot) attackOrder(w *level.World, args []string) (string, error) {
 	return "Going after it", nil
 }
 
+// fightBack: a player (not its owner) hurt it: it goes after them as after a mob, until they're dead, gone or out of
+// reach, or its owner gives it another order
+func (b *Bot) fightBack(w *level.World, p *player.Player) {
+	resume := b.Task
+	if resume.Kind == "fight" && b.resume != nil {
+		resume = *b.resume
+	}
+	b.setTask(BotTask{Kind: "fight", Slot: int(p.GetEntityId())})
+	if resume.Kind == "mine" || resume.Kind == "build" || resume.Kind == "area" {
+		b.resume = &resume
+	}
+	b.event("%s hit it: fighting back", p.Username)
+}
+
 // doFight: walk up to the target and keep hitting it, and the monsters near it; then back to the old job
 func (b *Bot) doFight(w *level.World) {
 	pl := b.pl
-	m, ok := w.Entities[int32(b.Task.Slot)].(*entities.Mob)
-	if !ok || m.HP <= 0 || m.Dimension != pl.Dimension || distTo(pl, m) > botFightGive {
+	f := foeOf(w, int32(b.Task.Slot))
+	if f.none() || !f.alive(pl.Dimension) || distFoe(pl, f) > botFightGive {
 		if next := b.nearestFoe(w, botFightNear); next != nil { // the next one around
 			b.Task.Slot = int(next.EntityId)
 			b.clearNav()
 			return
 		}
 		why := "Fight over"
-		if ok && m.HP > 0 {
-			why = fmt.Sprintf("The %s got away", mobName(m))
+		if !f.none() && f.alive(pl.Dimension) {
+			why = fmt.Sprintf("%s got away", strings.ToUpper(f.called()[:1])+f.called()[1:])
 		}
 		b.event("%s", why)
 		resume := b.resume
@@ -166,40 +239,41 @@ func (b *Bot) doFight(w *level.World) {
 		}
 		return
 	}
-	b.status = "Fighting the " + mobName(m)
+	fx, fy, fz := f.pos()
+	b.status = "Fighting " + f.called()
 	if b.bowReady() {
-		b.status = fmt.Sprintf("Shooting at the %s (%d arrows)", mobName(m), b.bagCount(constants.Arrow.Value))
+		b.status = fmt.Sprintf("Shooting at %s (%d arrows)", f.called(), b.bagCount(constants.Arrow.Value))
 	}
 	if Bots.tick-b.swungAt >= botSwingTicks {
-		if b.attack(w, m) { // a shot, or a hit within reach
+		if b.attack(w, f) { // a shot, or a hit within reach
 			b.clearNav()
 			return
 		}
 		if o := b.inReach(w, false); o != nil { // one that came close on the way
-			b.attack(w, o)
+			b.attack(w, foe{m: o})
 		}
 	}
-	if distTo(pl, m) <= botReach-0.3 || b.canShoot(w, m) { // close enough to hit, or to shoot: it stays put
+	if distFoe(pl, f) <= botReach-0.3 || b.canShoot(w, f) { // close enough to hit, or to shoot: it stays put
 		b.anim = "fight"
-		b.lookAt(m.X, m.Y+1, m.Z)
+		b.lookAt(fx, fy+1, fz)
 		return
 	}
-	at := BlockPos{int32(math.Floor(m.X)), int32(math.Floor(m.Y + 0.01)), int32(math.Floor(m.Z))}
+	at := BlockPos{int32(math.Floor(fx)), int32(math.Floor(fy + 0.01)), int32(math.Floor(fz))}
 	if abs32(at.X-b.Task.Goal.X)+abs32(at.Z-b.Task.Goal.Z)+abs32(at.Y-b.Task.Goal.Y) >= 2 && !b.stepping {
 		b.Task.Goal = at // it moved: a new way there
 		b.clearNav()
 	}
 	near, dy := botReach-0.7, 2.0
-	if b.bowReady() && distTo(pl, m) > botBowRange { // out of range: near enough to shoot (out of sight: all the way)
+	if b.bowReady() && distFoe(pl, f) > botBowRange { // out of range: near enough to shoot (out of sight: all the way)
 		near, dy = botBowStand, 6
 	}
 	close := func(p BlockPos) bool {
-		return math.Hypot(float64(p.X)+0.5-m.X, float64(p.Z)+0.5-m.Z) <= near && math.Abs(float64(p.Y)-m.Y) <= dy
+		return math.Hypot(float64(p.X)+0.5-fx, float64(p.Z)+0.5-fz) <= near && math.Abs(float64(p.Y)-fy) <= dy
 	}
 	if b.walkTo(w, close, at) == navFailed {
 		b.Task.Done++
 		if b.Task.Done > 3 {
-			b.event("Couldn't get to the %s", mobName(m))
+			b.event("Couldn't get to %s", f.called())
 			b.Task.Slot = -1 // the next one around, or done
 		}
 	}
@@ -214,19 +288,25 @@ func (b *Bot) realtimeView(w *level.World) *CombatView {
 	pl := b.pl
 	me := pl.GetEntityId()
 	v := &CombatView{Realtime: true, Enemies: []EnemyView{}, Log: []string{}}
-	add := func(m *entities.Mob, target bool) {
-		v.Enemies = append(v.Enemies, EnemyView{Id: m.EntityId, Name: mobName(m), HP: max(0, m.HP), Max: entities.MaxHealth(m.MobType),
-			Dist: math.Round(distTo(pl, m)*10) / 10, Turn: target})
+	add := func(f foe, target bool) {
+		name := f.called()
+		if f.m != nil {
+			name = mobName(f.m)
+		}
+		hp, most := f.hp()
+		v.Enemies = append(v.Enemies, EnemyView{Id: f.id(), Name: name, HP: hp, Max: most,
+			Dist: math.Round(distFoe(pl, f)*10) / 10, Turn: target})
 	}
 	near := botFightNear
 	if b.bowReady() {
 		near = botBowRange
 	}
 	var target *entities.Mob
+	hasTarget := false
 	if b.Task.Kind == "fight" {
-		if m, ok := w.Entities[int32(b.Task.Slot)].(*entities.Mob); ok && m.HP > 0 && m.Dimension == pl.Dimension {
-			target = m
-			add(m, true)
+		if f := foeOf(w, int32(b.Task.Slot)); !f.none() && f.alive(pl.Dimension) {
+			target, hasTarget = f.m, true
+			add(f, true)
 		}
 	}
 	for _, e := range w.Entities {
@@ -236,7 +316,7 @@ func (b *Bot) realtimeView(w *level.World) *CombatView {
 		}
 		d := distTo(pl, m)
 		if d <= botReach && isHostile(m) || d <= near && m.TargetId == me {
-			add(m, false)
+			add(foe{m: m}, false)
 		}
 	}
 	if len(v.Enemies) == 0 {
@@ -244,7 +324,7 @@ func (b *Bot) realtimeView(w *level.World) *CombatView {
 	}
 	if len(v.Enemies) > 1 { // the target first, then the closest
 		rest := v.Enemies[1:]
-		if target == nil {
+		if !hasTarget {
 			rest = v.Enemies
 		}
 		sort.Slice(rest, func(i, j int) bool { return rest[i].Dist < rest[j].Dist })
@@ -270,16 +350,34 @@ func (b *Bot) hitMob(w *level.World, t *entities.Mob, dmg int16) {
 	}
 }
 
+// hitFoe: dmg to f from the bot; a player is hurt as by another player's hit
+func (b *Bot) hitFoe(w *level.World, f foe, dmg int16) {
+	if f.m != nil {
+		b.hitMob(w, f.m, dmg)
+		return
+	}
+	if f.p == nil || f.p.HP <= 0 {
+		return
+	}
+	packethandler.HurtPlayer(w, f.p, b.pl, dmg)
+	packethandler.Knockback(w, b.pl, f.p)
+	if f.p.HP <= 0 {
+		b.Stats.Kills++
+		b.event("Beat %s", f.p.Username)
+	}
+}
+
 // bowReady: it holds a bow and has arrows (in the bag or hotbar); a bow without arrows is just a stick to hit with
 func (b *Bot) bowReady() bool {
 	return b.pl.Inventory.Items[b.pl.HotbarSlot].TypeId == constants.Bow.Value && b.bagCount(constants.Arrow.Value) > 0
 }
 
-// clearShot: nothing solid between its eyes and m's middle
-func (b *Bot) clearShot(w *level.World, m *entities.Mob) bool {
+// clearShot: nothing solid between its eyes and f's middle
+func (b *Bot) clearShot(w *level.World, f foe) bool {
 	pl := b.pl
+	mx, my, mz := f.pos()
 	fx, fy, fz := pl.X, pl.Y+packethandler.PlayerEyeHeight, pl.Z
-	dx, dy, dz := m.X-fx, m.Y+0.9-fy, m.Z-fz
+	dx, dy, dz := mx-fx, my+0.9-fy, mz-fz
 	steps := int(math.Sqrt(dx*dx+dy*dy+dz*dz) / 0.25)
 	for i := 1; i < steps; i++ {
 		t := float64(i) / float64(steps)
@@ -291,23 +389,24 @@ func (b *Bot) clearShot(w *level.World, m *entities.Mob) bool {
 	return true
 }
 
-// canShoot: a bow and arrows, m within range and in sight
-func (b *Bot) canShoot(w *level.World, m *entities.Mob) bool {
-	return b.bowReady() && distTo(b.pl, m) <= botBowRange && b.clearShot(w, m)
+// canShoot: a bow and arrows, f within range and in sight
+func (b *Bot) canShoot(w *level.World, f foe) bool {
+	return b.bowReady() && distFoe(b.pl, f) <= botBowRange && b.clearShot(w, f)
 }
 
 // shoot an arrow at m: it uses one up, the arrow flies straight there and hits when it arrives (a bot doesn't miss)
-func (b *Bot) shoot(w *level.World, m *entities.Mob) {
+func (b *Bot) shoot(w *level.World, f foe) {
 	pl := b.pl
 	b.swungAt = Bots.tick
-	b.lookAt(m.X, m.Y+0.9, m.Z)
+	mx, my, mz := f.pos()
+	b.lookAt(mx, my+0.9, mz)
 	b.anim = "fight"
 	b.takeFromBag(constants.Arrow.Value, 1)
-	a := entities.NewShot(w.NextEntityId(), pl, pl.X, pl.Y+packethandler.PlayerEyeHeight-0.1, pl.Z, m.X, m.Y+0.9, m.Z, pl.Dimension)
+	a := entities.NewShot(w.NextEntityId(), pl, pl.X, pl.Y+packethandler.PlayerEyeHeight-0.1, pl.Z, mx, my+0.9, mz, pl.Dimension)
 	w.AddEntity(a)
-	b.shots = append(b.shots, botShot{mob: m.EntityId, at: Bots.tick + int64(a.Life) - 1})
+	b.shots = append(b.shots, botShot{mob: f.id(), at: Bots.tick + int64(a.Life) - 1})
 	if b.Task.Kind == "fight" {
-		b.status = fmt.Sprintf("Shooting at the %s (%d arrows)", mobName(m), b.bagCount(constants.Arrow.Value))
+		b.status = fmt.Sprintf("Shooting at %s (%d arrows)", f.called(), b.bagCount(constants.Arrow.Value))
 	}
 	if b.bagCount(constants.Arrow.Value) == 0 {
 		b.event("Out of arrows: it hits with the bow now")
@@ -322,21 +421,21 @@ func (b *Bot) landShots(w *level.World) {
 			keep = append(keep, s)
 			continue
 		}
-		if m, ok := w.Entities[s.mob].(*entities.Mob); ok && m.Dimension == b.pl.Dimension {
-			b.hitMob(w, m, botArrowDmg)
+		if f := foeOf(w, s.mob); !f.none() && f.alive(b.pl.Dimension) {
+			b.hitFoe(w, f, botArrowDmg)
 		}
 	}
 	b.shots = keep
 }
 
-// attack: shoot m if it can, else hit it if it's within reach. true: it did either.
-func (b *Bot) attack(w *level.World, m *entities.Mob) bool {
-	if b.canShoot(w, m) {
-		b.shoot(w, m)
+// attack: shoot f if it can, else hit it if it's within reach. true: it did either.
+func (b *Bot) attack(w *level.World, f foe) bool {
+	if b.canShoot(w, f) {
+		b.shoot(w, f)
 		return true
 	}
-	if distTo(b.pl, m) <= botReach {
-		b.swing(w, m)
+	if distFoe(b.pl, f) <= botReach {
+		b.swing(w, f)
 		return true
 	}
 	return false
@@ -352,7 +451,7 @@ func (b *Bot) comingFor(w *level.World) *entities.Mob {
 		if !ok || m.HP <= 0 || m.Dimension != b.pl.Dimension || m.TargetId != me || !isHostile(m) {
 			continue
 		}
-		if d := distTo(b.pl, m); d < bd && b.clearShot(w, m) {
+		if d := distTo(b.pl, m); d < bd && b.clearShot(w, foe{m: m}) {
 			best, bd = m, d
 		}
 	}

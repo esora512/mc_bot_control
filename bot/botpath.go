@@ -325,8 +325,8 @@ func findPath(w World, start BlockPos, dim int32, goal func(BlockPos) bool, targ
 			}
 			var ground BlockPos
 			cells, ground, digOK = moveCells(cur.p, n)
-			if ground == cur.p { // pillar up: the block goes where it stands now
-				if !o.pillar {
+			if ground == cur.p { // pillar up: the block goes where it stands now (not in what it's to build)
+				if !o.pillar || keep != nil && keep(cur.p) {
 					return
 				}
 			} else if !solidGround(blockAt(w, ground, dim)) {

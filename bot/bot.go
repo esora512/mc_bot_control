@@ -141,6 +141,7 @@ type Bot struct {
 	planVer                int64 // the plan changes: the page fetches it again
 	built                  map[BlockPos]bool
 	placed                 int       // blocks placed by this build
+	buildMark, buildIdle   int       // placed when last checked, and ticks since then without progress
 	watchedAt              time.Time // when its owner's page last asked for it (they're watching: it waits for their choice)
 	hurtBy                 string    // what hurt it last ("fell 25 blocks", "killed by a Zombie"), for the death message
 	hurtTick               int64

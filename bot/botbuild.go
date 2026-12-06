@@ -101,7 +101,8 @@ func (b *Bot) placeBlock(w World, t BlockPos, id int16, meta uint16) bool {
 	if !replaceable(blockAt(w, t, dim).TypeId) {
 		return false
 	}
-	against, face, ok := placeSide(w, pl.X, pl.Y+playerEyeHeight, pl.Z, t, dim)
+	f := b.feet()
+	against, face, ok := placeSide(w, float64(f.X)+0.5, pl.Y+playerEyeHeight, float64(f.Z)+0.5, t, dim)
 	if !ok {
 		return false
 	}
@@ -200,7 +201,7 @@ func (b *Bot) Build(w World) (string, error) {
 		return "", fmt.Errorf("it has none of the blocks: needs %s", formatNeeds(miss))
 	}
 	b.setTask(BotTask{Kind: "build"})
-	b.placed = 0
+	b.placed, b.buildMark, b.buildIdle = 0, 0, 0
 	b.event("Building (%d blocks to do)", len(left))
 	return fmt.Sprintf("Building %d blocks", len(left)), nil
 }
@@ -253,6 +254,23 @@ func (b *Bot) doBuild(w World) {
 		return
 	}
 	f := b.feet()
+	// a minute near the block it's after without placing or removing anything: give up on that one, so it never
+	// hangs (time on the way there doesn't count)
+	if b.placed != b.buildMark {
+		b.buildMark, b.buildIdle = b.placed, 0
+	}
+	stuck := func(t BlockPos) bool {
+		if abs32(t.X-f.X)+abs32(t.Z-f.Z) > 16 {
+			b.buildIdle = 0
+			return false
+		}
+		if b.buildIdle++; b.buildIdle > 20*60 {
+			b.buildIdle = 0
+			b.failed[t] += 3
+			return true
+		}
+		return false
+	}
 	// first take away what's marked for removal, top down (so nothing falls on it)
 	var removals []BlockPos
 	blocked := 0
@@ -273,6 +291,9 @@ func (b *Bot) doBuild(w World) {
 			return abs32(removals[i].X-f.X)+abs32(removals[i].Z-f.Z) < abs32(removals[j].X-f.X)+abs32(removals[j].Z-f.Z)
 		})
 		t := removals[0]
+		if stuck(t) {
+			return
+		}
 		b.status = fmt.Sprintf("Building: removing, %d left", len(left))
 		if !reachToDig(w, f, t, dim) {
 			if b.walkTo(w, func(q BlockPos) bool { return reachToDig(w, q, t, dim) }, t) == navFailed {
@@ -287,14 +308,18 @@ func (b *Bot) doBuild(w World) {
 		return
 	}
 	var todo []PlanBlock
+	unreachable := 0
 	for _, p := range left {
 		if p.Id == 0 {
 			continue
 		}
 		t := BlockPos{p.X, p.Y, p.Z}
 		switch {
-		case !replaceable(blockAt(w, t, dim).TypeId), b.failed[t] >= 3:
-			blocked++ // something else is there, or it couldn't get there
+		case !replaceable(blockAt(w, t, dim).TypeId):
+			blocked++ // something else is there
+		case b.failed[t] >= 3:
+			blocked++
+			unreachable++
 		case b.bagCount(int16(p.Id)) == 0:
 		case !hasSupport(w, t, dim):
 		default:
@@ -304,6 +329,8 @@ func (b *Bot) doBuild(w World) {
 	if len(todo) == 0 {
 		if miss := b.missingFor(left); len(miss) > 0 {
 			stop("out of materials, needs " + formatNeeds(miss))
+		} else if blocked == len(left) && unreachable > 0 {
+			stop(fmt.Sprintf("it couldn't get to %d block(s) where it could see what to put them against", unreachable))
 		} else if blocked == len(left) {
 			stop("what's left is in the way, or blocks it may not remove (only natural ones and its own)")
 		} else {
@@ -311,7 +338,12 @@ func (b *Bot) doBuild(w World) {
 		}
 		return
 	}
+	// where it stands goes last: it can't place there, and going for it would only send it to and fro
+	inBody := func(p PlanBlock) bool { return p.X == f.X && p.Z == f.Z && (p.Y == f.Y || p.Y == f.Y+1) }
 	sort.Slice(todo, func(i, j int) bool {
+		if bi, bj := inBody(todo[i]), inBody(todo[j]); bi != bj {
+			return bj
+		}
 		if todo[i].Y != todo[j].Y {
 			return todo[i].Y < todo[j].Y
 		}
@@ -321,8 +353,11 @@ func (b *Bot) doBuild(w World) {
 	})
 	p := todo[0]
 	t := BlockPos{p.X, p.Y, p.Z}
+	if stuck(t) {
+		return
+	}
 	b.status = fmt.Sprintf("Building: %d left", len(left))
-	if !reachToPlace(w, f, t, b.pl.Dimension) {
+	if b.stepping || len(b.path) > 0 || !reachToPlace(w, f, t, b.pl.Dimension) { // (mid-step it's off the middle: its body may be in the way)
 		switch b.walkTo(w, func(q BlockPos) bool { return reachToPlace(w, q, t, b.pl.Dimension) }, t) {
 		case navFailed:
 			b.failed[t]++
@@ -493,8 +528,8 @@ func seesBlock(w World, feet, t BlockPos, dim int32) bool {
 	return false
 }
 
-// seesFace: from the eye, the middle of t's face on side d (k: how far out from t's middle) is turned towards it
-// with nothing solid in between other than t
+// seesFace: from the eye, t's face on side d (k: how far out from t's middle) is turned towards it, and some part
+// of it (the middle, or towards a corner) can be seen with nothing solid in between other than t
 func seesFace(w World, ex, ey, ez float64, t BlockPos, d [3]int32, k float64, dim int32) bool {
 	fx := float64(t.X) + 0.5 + k*float64(d[0])
 	fy := float64(t.Y) + 0.5 + k*float64(d[1])
@@ -502,7 +537,25 @@ func seesFace(w World, ex, ey, ez float64, t BlockPos, d [3]int32, k float64, di
 	if (ex-fx)*float64(d[0])+(ey-fy)*float64(d[1])+(ez-fz)*float64(d[2]) <= 0 {
 		return false // turned away
 	}
-	dx, dy, dz := fx-ex, fy-ey, fz-ez
+	// two directions along the face
+	u, v := [3]float64{0, 1, 0}, [3]float64{0, 0, 1}
+	if d[1] != 0 {
+		u = [3]float64{1, 0, 0}
+	} else if d[2] != 0 {
+		v = [3]float64{1, 0, 0}
+	}
+	for _, o := range [][2]float64{{0, 0}, {0.3, 0.3}, {0.3, -0.3}, {-0.3, 0.3}, {-0.3, -0.3}} {
+		px, py, pz := fx+o[0]*u[0]+o[1]*v[0], fy+o[0]*u[1]+o[1]*v[1], fz+o[0]*u[2]+o[1]*v[2]
+		if clearLine(w, ex, ey, ez, px, py, pz, t, dim) {
+			return true
+		}
+	}
+	return false
+}
+
+// clearLine: nothing solid on the line from the eye to (px, py, pz), other than t
+func clearLine(w World, ex, ey, ez, px, py, pz float64, t BlockPos, dim int32) bool {
+	dx, dy, dz := px-ex, py-ey, pz-ez
 	steps := int(math.Sqrt(dx*dx+dy*dy+dz*dz)/0.1) + 1
 	for i := 1; i < steps; i++ {
 		f := float64(i) / float64(steps)

@@ -752,8 +752,15 @@ function draw3d(dt) {
   const redTris = [], redLines = [];
   for (const b of V3.red) { redTris.push(...boxTris(b.x - 0.01, b.y - 0.01, b.z - 0.01, b.x + 1.01, b.y + 1.01, b.z + 1.01)); redLines.push(...boxLines(b.x - 0.01, b.y - 0.01, b.z - 0.01, b.x + 1.01, b.y + 1.01, b.z + 1.01)); }
   drawFlat(redTris, gl.TRIANGLES, [1, 0.15, 0.1, 0.3], mvp, zero);
+  // the area it's mining: the box, and the blocks in it still to go, orange
+  const job = S.out && S.area;
+  const jobTris = [];
+  if (job) for (let x = job.lo.x; x <= job.hi.x; x++) for (let y = job.lo.y; y <= job.hi.y; y++) for (let z = job.lo.z; z <= job.hi.z; z++)
+    if (jobTris.length < 4096 * 108 && solidAt(x, y, z)) jobTris.push(...boxTris(x - 0.01, y - 0.01, z - 0.01, x + 1.01, y + 1.01, z + 1.01));
+  drawFlat(jobTris, gl.TRIANGLES, [1, 0.6, 0.15, 0.3], mvp, zero);
   gl.depthMask(true);
   drawFlat(redLines, gl.LINES, [1, 0.3, 0.2, 0.9], mvp, zero);
+  if (job) drawFlat(boxLines(job.lo.x - 0.02, job.lo.y - 0.02, job.lo.z - 0.02, job.hi.x + 1.02, job.hi.y + 1.02, job.hi.z + 1.02), gl.LINES, [1, 0.6, 0.15, 1], mvp, zero);
 
   // what the pointer is at, and the box being dragged
   gl.disable(gl.DEPTH_TEST);

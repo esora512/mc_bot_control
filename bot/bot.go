@@ -585,6 +585,10 @@ func (m *BotManager) tickBot(w World, b *Bot) {
 				}
 			}
 		}
+		if b.Task.Kind == "goto" {
+			goal = groundGoal(w, goal, pl.Dimension)
+			b.Task.Goal = goal
+		}
 		b.status = fmt.Sprintf("Walking to %d %d %d", goal.X, goal.Y, goal.Z)
 		switch b.walkFar(w, func(p BlockPos) bool {
 			return abs32(p.X-goal.X)+abs32(p.Z-goal.Z) <= 1 && abs32(p.Y-goal.Y) <= 1
@@ -907,7 +911,7 @@ func (b *Bot) walkFar(w World, goal func(BlockPos) bool, target BlockPos) int {
 			for _, r := range []float64{16, 10} {
 				x := f.X + int32(math.Round(math.Cos(base+turn)*r))
 				z := f.Z + int32(math.Round(math.Sin(base+turn)*r))
-				if g, ok := groundAt(w, x, z, f.Y, b.pl.Dimension); ok && abs32(g.Y-f.Y) <= 12 {
+				if g, ok := landOrWater(w, x, z, f.Y, b.pl.Dimension); ok && abs32(g.Y-f.Y) <= 12 {
 					b.hop = &g
 					break
 				}

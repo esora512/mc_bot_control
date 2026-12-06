@@ -120,6 +120,7 @@
   #orders { display: grid; grid-template-columns: minmax(0, 1fr); gap: calc(3 * var(--u)); }
   #mineRow select { flex: 1 1 100%; }
   #mineRow input { flex: 1 1 0; width: calc(30 * var(--u)); }
+  #gotoRow input { flex: 1 1 0; width: calc(24 * var(--u)); }
 
   /* crafting: slots, like the game's recipe book */
   #craftPanel .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(calc(20 * var(--u)), 1fr)); gap: 0;
@@ -299,6 +300,11 @@
         <select id="mineSel" aria-label="Block to mine"></select>
         <input id="mineCount" type="number" min="1" max="2304" value="64" aria-label="How many">
         <button id="mineBtn" class="go">Mine</button>
+      </div>
+      <div class="row" id="gotoRow" title="Anywhere, however far: it loads (and makes) the land on its way. The height is found when it gets there">
+        <input id="gotoX" type="number" step="1" placeholder="x" aria-label="x">
+        <input id="gotoZ" type="number" step="1" placeholder="z" aria-label="z">
+        <button id="gotoBtn" class="go">Walk to</button>
       </div>
       <div class="row">
         <button id="comeBtn">Come to me</button>
@@ -522,6 +528,10 @@ $("respawnBtn").onclick = () => {
 $("defendBtn").onclick = () => order("defend", [S && S.defend ? "off" : "on"]);
 $("autoBtn").onclick = () => order("autotool", [S && S.manual ? "on" : "off"]);
 $("mineBtn").onclick = () => order("mine", [$("mineSel").value.replace(/ /g, "_"), String($("mineCount").value || 64)]);
+$("gotoBtn").onclick = () => {
+  const x = $("gotoX").value.trim(), z = $("gotoZ").value.trim();
+  if (x !== "" && z !== "") order("goto", [String(Math.round(+x)), String(Math.round(+z))]);
+};
 
 const DIMS = { 0: "Overworld", "-1": "Nether", 1: "Sky" };
 function showState() {
@@ -540,7 +550,7 @@ function showState() {
   $("spawnBtn").className = S.out || S.botsOff ? "" : "go";
   $("spawnBtn").disabled = !S.out && S.botsOff;
   if (S.botsOff && !S.out) { st.textContent = "An admin switched bots off for now"; st.className = "bad"; }
-  for (const id of ["stopBtn", "mineBtn", "mineSel", "mineCount", "collectBtn", "respawnBtn"]) $(id).disabled = !S.out;
+  for (const id of ["stopBtn", "mineBtn", "mineSel", "mineCount", "collectBtn", "respawnBtn", "gotoBtn", "gotoX", "gotoZ"]) $(id).disabled = !S.out;
   $("forgetDeathBtn").hidden = !S.death;
   $("fightNowBtn").hidden = !S.out;
   $("defendBtn").hidden = !S.out || !!(S.combat && !S.combat.realtime) || S.defend === undefined;

@@ -122,6 +122,33 @@ func groundAt(w World, x, z, y int32, dim int32) (BlockPos, bool) {
 	return BlockPos{}, false
 }
 
+// groundGoal: where to stand at goal's column, once its chunk is loaded (the height asked for can only be rough
+// for land nobody has seen yet)
+func groundGoal(w World, goal BlockPos, dim int32) BlockPos {
+	if !w.IsLoaded(goal.X, goal.Z, dim) || standable(w, goal, dim) || floating(w, goal, dim) {
+		return goal
+	}
+	if g, ok := groundAt(w, goal.X, goal.Z, goal.Y, dim); ok {
+		return g
+	}
+	return goal
+}
+
+// landOrWater: groundAt, or else the top of water near y (it swims across)
+func landOrWater(w World, x, z, y int32, dim int32) (BlockPos, bool) {
+	if g, ok := groundAt(w, x, z, y, dim); ok {
+		return g, true
+	}
+	for d := int32(0); d <= 12; d++ {
+		for _, cy := range []int32{y + d, y - d} {
+			if p := (BlockPos{x, cy, z}); floating(w, p, dim) {
+				return p, true
+			}
+		}
+	}
+	return BlockPos{}, false
+}
+
 var sixSides = [6][3]int32{{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}}
 
 // diggable: a natural block that isn't claimed and has no water or lava next to it

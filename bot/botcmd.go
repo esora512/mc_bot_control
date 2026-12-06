@@ -346,28 +346,23 @@ func BotCommand(w World, b *Bot, cmd string, args []string, ip string) (string, 
 		b.setTask(BotTask{Kind: "come"})
 		b.event("Coming to you")
 		return "On its way", nil
-	case "goto":
-		if len(args) < 3 {
-			return "", fmt.Errorf("goto x y z")
+	case "goto": // x y z, or x z (the height is found when it gets there): any distance, it loads the land on the way
+		if len(args) != 2 && len(args) != 3 {
+			return "", fmt.Errorf("goto x y z, or goto x z")
 		}
-		var c [3]int
-		for i := range c {
-			n, err := strconv.Atoi(args[i])
-			if err != nil {
-				return "", fmt.Errorf("goto x y z")
+		var c []int
+		for _, a := range args {
+			n, err := strconv.Atoi(a)
+			if err != nil || n < -30000000 || n > 30000000 {
+				return "", fmt.Errorf("goto x y z, or goto x z")
 			}
-			c[i] = n
+			c = append(c, n)
 		}
-		goal := BlockPos{int32(c[0]), int32(c[1]), int32(c[2])}
-		dx, dz := float64(goal.X)-b.pl.X, float64(goal.Z)-b.pl.Z
-		if dx*dx+dz*dz <= 64*64 && w.IsLoaded(goal.X, goal.Z, b.pl.Dimension) && !standable(w, goal, b.pl.Dimension) && !floating(w, goal, b.pl.Dimension) {
-			if g, ok := groundAt(w, goal.X, goal.Z, goal.Y, b.pl.Dimension); ok {
-				goal = g // the nearest place to stand in that column, so a rough height still works
-			}
+		if len(c) == 2 {
+			c = []int{c[0], int(b.feet().Y), c[1]}
 		}
-		if dx*dx+dz*dz > 64*64 {
-			return "", fmt.Errorf("that's too far, pick somewhere within 64 blocks")
-		}
+		goal := BlockPos{int32(c[0]), int32(min(max(c[1], 1), 126)), int32(c[2])}
+		goal = groundGoal(w, goal, b.pl.Dimension)
 		b.setTask(BotTask{Kind: "goto", Goal: goal})
 		b.event("Walking to %d %d %d", goal.X, goal.Y, goal.Z)
 		return "Walking there", nil

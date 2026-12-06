@@ -662,7 +662,7 @@ func BlockIdByName(name string) (byte, bool) {
 	return byte(b.Value), true
 }
 
-// MineableNames lists what /bot mine accepts, for help texts
+// MineableNames lists what the mine order accepts, for help texts
 func MineableNames() []string {
 	var out []string
 	for _, id := range BotMineable {

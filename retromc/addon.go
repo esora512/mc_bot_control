@@ -30,7 +30,7 @@ func init() {
 		Web:  func(mux *http.ServeMux, w *level.World) { bot.RegisterWeb(mux, Wrap(w)) },
 		Home: "/bot/",
 		Commands: []addon.Command{
-			{Name: "/bot", Help: "/bot <spawn | despawn | stop | kill | mine <block> [count] | come | home | deposit | give | take | status | link>",
+			{Name: "/bot", Help: "/bot link (a code for the bot page)",
 				Run: func(w *level.World, pl *player.Player, args []string) bool {
 					if pl.IsBot {
 						return false

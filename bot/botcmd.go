@@ -1,6 +1,6 @@
 package bot
 
-// /bot in game, and what the browser page (botweb.go) asks for. Everything here runs on the world goroutine.
+// /bot in game (just the link code), and what the browser page (botweb.go) asks for. Everything here runs on the world goroutine.
 
 import (
 	"encoding/base64"
@@ -15,120 +15,13 @@ import (
 	"github.com/leNicDev/retromc/inventory"
 )
 
-var botHelp = []string{
-	"/bot spawn | despawn | stop - send your bot out, call it back, make it rest",
-	"/bot mine <block> [count] - e.g. /bot mine stone 64",
-	"/bot come - walk to you    /bot home - the chest next to you is home",
-	"/bot deposit - empty the bag into the home chest",
-	"/bot give - hand it what you hold    /bot take - get its bag",
-	"/bot hold <1-9> - which hotbar slot it holds    /bot autotool on|off    /bot defend on|off",
-	"/bot collect - pick up items lying around",
-	"/bot fetch <item> - get it from the home chest, e.g. iron_pickaxe",
-	"/bot craft <thing> [times] - e.g. /bot craft stone_pickaxe",
-	"/bot build - build what you drew on the bot page",
-	"/bot kill - stuck? it dies there (drops its things) and comes back at spawn",
-	"/bot status    /bot link - a code for the web page",
-}
-
-// HandleBotCommand: /bot, typed by pl (from address ip). true: pl's inventory changed (the adapter syncs it)
+// HandleBotCommand: /bot, typed by pl (from address ip). In game it only gives the code for the web page, where
+// the bot is steered. true: pl's inventory changed (the adapter syncs it)
 func HandleBotCommand(w World, pl *Body, ip string, args []string) bool {
-	b := Bots.Get(pl.Username)
-	say := func(format string, a ...any) { w.Tell(pl.Username, fmt.Sprintf(format, a...)) }
-	if len(args) == 0 {
-		w.Tell(pl.Username, botHelp...)
-		return false
-	}
-	near := func() bool {
-		if b.pl == nil {
-			say("§cYour bot isn't out. /bot spawn")
-			return false
-		}
-		dx, dy, dz := b.pl.X-pl.X, b.pl.Y-pl.Y, b.pl.Z-pl.Z
-		if b.pl.Dimension != pl.Dimension || dx*dx+dy*dy+dz*dz > botHandReach*botHandReach {
-			say("§cStand next to your bot first")
-			return false
-		}
-		return true
-	}
-	switch strings.ToLower(args[0]) {
-	case "link":
-		say("Web code: §f%s§e (valid 10 minutes, type it with your name on the bot page)", Bots.NewLinkCode(pl.Username))
-	case "status":
-		for _, l := range botStatusLines(b) {
-			say("%s", l)
-		}
-	case "home":
-		home, ok := nearestChest(w, pl)
-		if !ok {
-			say("§cStand next to a chest to make it home")
-			return false
-		}
-		b.Home, b.HomeDim = &home, pl.Dimension
-		b.event("New home chest at %d %d %d", home.X, home.Y, home.Z)
-		say("Home chest set at %d %d %d (it unloads there and may take tools and food from it)", home.X, home.Y, home.Z)
-	case "give":
-		if !near() {
-			return false
-		}
-		it := pl.Inventory.Items[pl.HotbarSlot]
-		if it.TypeId == -1 {
-			say("§cHold the stack you want to give")
-			return false
-		}
-		before, name := it.Count, itemName(it.TypeId, it.Metadata)
-		b.pl.Inventory.PickupItem(&it)
-		if it.Count == before {
-			say("§cIts bag is full")
-			return false
-		}
-		if it.Count == 0 {
-			it = inventory.EmptyItem()
-		}
-		pl.Inventory.Items[pl.HotbarSlot] = it
-		w.Sync(pl)
-		b.event("Got %d %s from you", before-it.Count, name)
-		say("Handed over")
-		return true
-	case "take":
-		if !near() {
-			return false
-		}
-		n := 0
-		for i := inventory.MainInventoryStart; i <= inventory.HotbarEnd; i++ {
-			it := b.pl.Inventory.Items[i]
-			if it.TypeId == -1 {
-				continue
-			}
-			before := it.Count
-			pl.Inventory.PickupItem(&it)
-			n += int(before - it.Count)
-			if it.Count == 0 {
-				it = inventory.EmptyItem()
-			}
-			b.pl.Inventory.Items[i] = it
-		}
-		w.Sync(b.pl)
-		say("Took %d items from your bot", n)
-		return true
-	default:
-		var extra []string
-		if len(args) > 1 {
-			extra = args[1:]
-		}
-		if strings.ToLower(args[0]) == "hold" && len(extra) == 1 {
-			if n, err := strconv.Atoi(extra[0]); err == nil && n >= 1 && n <= 9 {
-				extra = []string{strconv.Itoa(inventory.HotbarStart - 1 + n)}
-			} else {
-				say("\u00A7c/bot hold <1-9>: the hotbar slot")
-				return false
-			}
-		}
-		msg, err := BotCommand(w, b, strings.ToLower(args[0]), extra, ip)
-		if err != nil {
-			say("§c%s", err.Error())
-			return false
-		}
-		say("%s", msg)
+	if len(args) == 1 && strings.ToLower(args[0]) == "link" {
+		w.Tell(pl.Username, fmt.Sprintf("Web code: §f%s§e (valid 10 minutes, type it with your name on the bot page)", Bots.NewLinkCode(pl.Username)))
+	} else {
+		w.Tell(pl.Username, "Your bot is steered from the bot page. /bot link gives a code to sign in there")
 	}
 	return false
 }
@@ -469,7 +362,7 @@ func BotCommand(w World, b *Bot, cmd string, args []string, ip string) (string, 
 		return b.chestMove(w, args)
 	case "fetch":
 		if b.Home == nil {
-			return "", fmt.Errorf("set a home chest first (/bot home next to a chest)")
+			return "", fmt.Errorf("set a home chest first (click a chest on the map)")
 		}
 		if !b.homeOpen(w) {
 			return "", fmt.Errorf("the home chest is in someone else's claim now: it may only unload there")
@@ -479,7 +372,7 @@ func BotCommand(w World, b *Bot, cmd string, args []string, ip string) (string, 
 			return "", fmt.Errorf("the home chest isn't loaded or is gone")
 		}
 		if len(args) == 0 {
-			return "", fmt.Errorf("fetch what? e.g. /bot fetch iron_pickaxe")
+			return "", fmt.Errorf("fetch what? pick a stack in the home chest")
 		}
 		slot := -1
 		if n, err := strconv.Atoi(args[0]); err == nil {
@@ -506,44 +399,12 @@ func BotCommand(w World, b *Bot, cmd string, args []string, ip string) (string, 
 		return "Going to get it", nil
 	case "deposit":
 		if b.Home == nil {
-			return "", fmt.Errorf("set a home chest first (/bot home next to a chest)")
+			return "", fmt.Errorf("set a home chest first (click a chest on the map)")
 		}
 		b.setTask(BotTask{Kind: "deposit"})
 		return "Going home to put things away", nil
 	}
-	return "", fmt.Errorf("unknown order %q, try /bot", cmd)
-}
-
-func nearestChest(w World, pl *Body) (BlockPos, bool) {
-	f := BlockPos{int32(math.Floor(pl.X)), int32(math.Floor(pl.Y)), int32(math.Floor(pl.Z))}
-	best, found := 1e9, BlockPos{}
-	for dy := int32(-2); dy <= 3; dy++ {
-		for dz := int32(-3); dz <= 3; dz++ {
-			for dx := int32(-3); dx <= 3; dx++ {
-				p := f.add(dx, dy, dz)
-				if w.GetChest(p.X, p.Y, p.Z, pl.Dimension) == nil {
-					continue
-				}
-				if d := float64(dx*dx + dy*dy + dz*dz); d < best {
-					best, found = d, p
-				}
-			}
-		}
-	}
-	return found, best < 1e9
-}
-
-func botStatusLines(b *Bot) []string {
-	if b.pl == nil {
-		return []string{"Your bot is off duty. /bot spawn"}
-	}
-	lines := []string{fmt.Sprintf("%s at %d %d %d, %d/20 HP: %s", BotName(b.Owner), int(b.pl.X), int(b.pl.Y), int(b.pl.Z), b.pl.HP, b.status)}
-	total := 0
-	for _, n := range b.Stats.Mined {
-		total += n
-	}
-	lines = append(lines, fmt.Sprintf("Mined %d blocks, walked %d blocks, %d kills, %d deaths", total, int(b.Stats.Walked), b.Stats.Kills, b.Stats.Deaths))
-	return lines
+	return "", fmt.Errorf("unknown order %q", cmd)
 }
 
 // ---------------------------------------------------------------- what the web page sees

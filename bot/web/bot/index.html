@@ -561,7 +561,7 @@ function showState() {
   $("comeBtn").disabled = !S.out || !S.ownerOnline;
   $("comeBtn").title = S.ownerOnline ? "" : "You need to be in the game";
   $("homeBtn").disabled = !S.out || !S.home;
-  $("homeBtn").title = S.home ? "" : "Click a chest on the map (or /bot home in game) first";
+  $("homeBtn").title = S.home ? "" : "Click a chest on the map first";
   // only what the bot could go for from here: ores it can see, trees, rock...
   const sel = $("mineSel"), list = S.nearby || [];
   const listKey = list.map(n => n.name + n.count + n.dist).join();

@@ -3,8 +3,8 @@ package bot
 // Helper bots ("second monitor content"): every player can own one bot. A bot is a real *Body that lives
 // only on the server (its connection drops everything written to it), so other players see an ordinary player,
 // item pickup, mob targeting and damage work as for anyone, and the bot breaks blocks through the same handler a
-// client's dig packet goes through (reach, claims, tool wear and drops included). The owner steers it with /bot in
-// game or from the browser (botweb.go). Everything here runs on the world goroutine.
+// client's dig packet goes through (reach, claims, tool wear and drops included). The owner steers it from the browser
+// (botweb.go). Everything here runs on the world goroutine.
 
 import (
 	"crypto/rand"
@@ -32,7 +32,6 @@ const (
 	botLogSize     = 50   // events kept per bot
 	botSaveEvery   = 1200 // ticks (1 minute)
 	botWalkSpeed   = 0.2  // blocks per tick, about a player's walking speed
-	botHandReach   = 6.0  // how close the owner must be to hand items over
 	botLinkCodeTTL = 10 * time.Minute
 )
 
@@ -1057,7 +1056,7 @@ func (b *Bot) doMine(w World) {
 			held := b.pl.Inventory.Items[b.pl.HotbarSlot]
 			b.event("What it holds (%s) gets nothing out of %s. Hold a better pickaxe or turn auto tools on", itemName(held.TypeId, held.Metadata), name)
 		} else {
-			b.event("It needs a better pickaxe to get anything out of %s. Hand it one with /bot give", name)
+			b.event("It needs a better pickaxe to get anything out of %s. Put one in its home chest", name)
 		}
 		b.setTask(BotTask{})
 		return

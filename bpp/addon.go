@@ -39,7 +39,7 @@ func goLoad() {
 		C.free(unsafe.Pointer(n))
 		C.free(unsafe.Pointer(h))
 	}
-	reg("bot", "spawn | despawn | stop | kill | mine <block> [count] | come | home | deposit | give | take | status | link", false, cmdBot)
+	reg("bot", "link (a code for the bot page)", false, cmdBot)
 	reg("bots", "off | on | status | stop <player> (the bot kill switch)", true, cmdBots)
 	addr := os.Getenv("BOT_WEB_ADDR")
 	if addr == "" {

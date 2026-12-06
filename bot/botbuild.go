@@ -101,22 +101,8 @@ func (b *Bot) placeBlock(w World, t BlockPos, id int16, meta uint16) bool {
 	if !replaceable(blockAt(w, t, dim).TypeId) {
 		return false
 	}
-	// a block to place it against: X/Y/Z of the clicked block, Face the side the new one goes on
-	type side struct {
-		off  [3]int32
-		face byte
-	}
-	var against *BlockPos
-	var face byte
-	for _, s := range []side{{[3]int32{0, -1, 0}, 1}, {[3]int32{0, 0, -1}, 3}, {[3]int32{0, 0, 1}, 2}, {[3]int32{-1, 0, 0}, 5}, {[3]int32{1, 0, 0}, 4}, {[3]int32{0, 1, 0}, 0}} {
-		n := t.add(s.off[0], s.off[1], s.off[2])
-		nb := blockAt(w, n, dim)
-		if nb.TypeId != 0 && !nb.IsFluid() && !replaceable(nb.TypeId) && !interactive(nb.TypeId) && !passableBlock(nb) {
-			against, face = &n, s.face
-			break
-		}
-	}
-	if against == nil {
+	against, face, ok := placeSide(w, pl.X, pl.Y+playerEyeHeight, pl.Z, t, dim)
+	if !ok {
 		return false
 	}
 	// take it in hand: the hotbar first, the right kind (colour, wood) if it has it
@@ -147,6 +133,34 @@ func (b *Bot) placeBlock(w World, t BlockPos, id int16, meta uint16) bool {
 	w.Swing(pl)
 	w.Place(pl, against.X, against.Y, against.Z, face)
 	return sameBlock(blockAt(w, t, dim).TypeId, byte(id))
+}
+
+// placeSide: a plain block next to t to click, whose side towards t is in sight from the eye; face is that side
+func placeSide(w World, ex, ey, ez float64, t BlockPos, dim int32) (BlockPos, byte, bool) {
+	for _, s := range []struct {
+		off  [3]int32
+		face byte
+	}{{[3]int32{0, -1, 0}, 1}, {[3]int32{0, 0, -1}, 3}, {[3]int32{0, 0, 1}, 2}, {[3]int32{-1, 0, 0}, 5}, {[3]int32{1, 0, 0}, 4}, {[3]int32{0, 1, 0}, 0}} {
+		n := t.add(s.off[0], s.off[1], s.off[2])
+		nb := blockAt(w, n, dim)
+		if nb.TypeId == 0 || nb.IsFluid() || replaceable(nb.TypeId) || interactive(nb.TypeId) || passableBlock(nb) {
+			continue
+		}
+		// the side of n towards t: seen from t's side of it, through t (open: it's where the block goes)
+		if seesFace(w, ex, ey, ez, t, [3]int32{-s.off[0], -s.off[1], -s.off[2]}, -0.49, dim) {
+			return n, s.face, true
+		}
+	}
+	return BlockPos{}, 0, false
+}
+
+// reachToPlace: standing at feet, the bot can place at t, clicking a block it can see
+func reachToPlace(w World, feet, t BlockPos, dim int32) bool {
+	if !canReachToPlace(feet, t) {
+		return false
+	}
+	_, _, ok := placeSide(w, float64(feet.X)+0.5, float64(feet.Y)+playerEyeHeight, float64(feet.Z)+0.5, t, dim)
+	return ok
 }
 
 // canReachToPlace: standing at feet, the bot can place at t (close enough, and not where it stands)
@@ -308,8 +322,8 @@ func (b *Bot) doBuild(w World) {
 	p := todo[0]
 	t := BlockPos{p.X, p.Y, p.Z}
 	b.status = fmt.Sprintf("Building: %d left", len(left))
-	if !canReachToPlace(f, t) {
-		switch b.walkTo(w, func(q BlockPos) bool { return canReachToPlace(q, t) }, t) {
+	if !reachToPlace(w, f, t, b.pl.Dimension) {
+		switch b.walkTo(w, func(q BlockPos) bool { return reachToPlace(w, q, t, b.pl.Dimension) }, t) {
 		case navFailed:
 			b.failed[t]++
 		}
@@ -472,28 +486,32 @@ func seesBlock(w World, feet, t BlockPos, dim int32) bool {
 		if n := blockAt(w, t.add(d[0], d[1], d[2]), dim); !passableBlock(n) && !n.IsFluid() {
 			continue // covered
 		}
-		// the middle of that face, a little outside the block
-		fx := float64(t.X) + 0.5 + 0.51*float64(d[0])
-		fy := float64(t.Y) + 0.5 + 0.51*float64(d[1])
-		fz := float64(t.Z) + 0.5 + 0.51*float64(d[2])
-		if (ex-fx)*float64(d[0])+(ey-fy)*float64(d[1])+(ez-fz)*float64(d[2]) <= 0 {
-			continue // turned away
-		}
-		dx, dy, dz := fx-ex, fy-ey, fz-ez
-		steps := int(math.Sqrt(dx*dx+dy*dy+dz*dz)/0.1) + 1
-		clear := true
-		for i := 1; i < steps && clear; i++ {
-			k := float64(i) / float64(steps)
-			c := BlockPos{int32(math.Floor(ex + dx*k)), int32(math.Floor(ey + dy*k)), int32(math.Floor(ez + dz*k))}
-			if bl := blockAt(w, c, dim); c != t && !passableBlock(bl) && !bl.IsFluid() {
-				clear = false
-			}
-		}
-		if clear {
+		if seesFace(w, ex, ey, ez, t, d, 0.51, dim) {
 			return true
 		}
 	}
 	return false
+}
+
+// seesFace: from the eye, the middle of t's face on side d (k: how far out from t's middle) is turned towards it
+// with nothing solid in between other than t
+func seesFace(w World, ex, ey, ez float64, t BlockPos, d [3]int32, k float64, dim int32) bool {
+	fx := float64(t.X) + 0.5 + k*float64(d[0])
+	fy := float64(t.Y) + 0.5 + k*float64(d[1])
+	fz := float64(t.Z) + 0.5 + k*float64(d[2])
+	if (ex-fx)*float64(d[0])+(ey-fy)*float64(d[1])+(ez-fz)*float64(d[2]) <= 0 {
+		return false // turned away
+	}
+	dx, dy, dz := fx-ex, fy-ey, fz-ez
+	steps := int(math.Sqrt(dx*dx+dy*dy+dz*dz)/0.1) + 1
+	for i := 1; i < steps; i++ {
+		f := float64(i) / float64(steps)
+		c := BlockPos{int32(math.Floor(ex + dx*f)), int32(math.Floor(ey + dy*f)), int32(math.Floor(ez + dz*f))}
+		if bl := blockAt(w, c, dim); c != t && !passableBlock(bl) && !bl.IsFluid() {
+			return false
+		}
+	}
+	return true
 }
 
 // removeAt works on removing the block at t; true once it's gone
@@ -648,8 +666,8 @@ func (b *Bot) doPlace(w World) {
 		return
 	}
 	b.status = "Going to put down " + name
-	if !canReachToPlace(b.feet(), t) {
-		if b.walkTo(w, func(q BlockPos) bool { return canReachToPlace(q, t) }, t) == navFailed {
+	if !reachToPlace(w, b.feet(), t, dim) {
+		if b.walkTo(w, func(q BlockPos) bool { return reachToPlace(w, q, t, dim) }, t) == navFailed {
 			finish("Couldn't get to %d %d %d", t.X, t.Y, t.Z)
 		}
 		return

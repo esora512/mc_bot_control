@@ -140,10 +140,11 @@ type Bot struct {
 	toSpawn                bool  // the owner killed it to bring it back at the world spawn
 	planVer                int64 // the plan changes: the page fetches it again
 	built                  map[BlockPos]bool
-	placed                 int       // blocks placed by this build
-	buildMark, buildIdle   int       // placed when last checked, and ticks since then without progress
-	watchedAt              time.Time // when its owner's page last asked for it (they're watching: it waits for their choice)
-	hurtBy                 string    // what hurt it last ("fell 25 blocks", "killed by a Zombie"), for the death message
+	placed                 int           // blocks placed by this build
+	changes                []BlockChange // the last blocks it changed, for the page
+	buildMark, buildIdle   int           // placed when last checked, and ticks since then without progress
+	watchedAt              time.Time     // when its owner's page last asked for it (they're watching: it waits for their choice)
+	hurtBy                 string        // what hurt it last ("fell 25 blocks", "killed by a Zombie"), for the death message
 	hurtTick               int64
 	swungAt                int64     // when it last swung at a mob (real-time fighting)
 	shots                  []botShot // arrows on their way: they hit when they get there
@@ -432,6 +433,17 @@ func (b *Bot) place(x, y, z float64) {
 	pl := b.pl
 	b.Stats.Walked += math.Sqrt((pl.X-x)*(pl.X-x) + (pl.Y-y)*(pl.Y-y) + (pl.Z-z)*(pl.Z-z))
 	pl.X, pl.Y, pl.Z = x, y, z
+}
+
+// noteChange remembers what's at p now (it just changed it), so the page can show it before its next look around
+func (b *Bot) noteChange(w World, ps ...BlockPos) {
+	for _, p := range ps {
+		blk := blockAt(w, p, b.pl.Dimension)
+		b.changes = append(b.changes, BlockChange{X: p.X, Y: p.Y, Z: p.Z, Id: blk.TypeId, Meta: blk.Metadata, Tick: Bots.tick})
+	}
+	if n := len(b.changes); n > 32 {
+		b.changes = append([]BlockChange{}, b.changes[n-32:]...)
+	}
 }
 
 func (b *Bot) feet() BlockPos {
@@ -1256,6 +1268,7 @@ func (b *Bot) digAt(w World, p BlockPos) bool {
 	}
 	b.dig = nil
 	w.Dig(pl, p.X, p.Y, p.Z)
+	b.noteChange(w, p)
 	if after := w.GetBlock(p.X, byte(p.Y), p.Z, dim); after.TypeId == blk.TypeId {
 		b.failed[p] += 10 // claimed or out of reach: leave it alone
 		return true

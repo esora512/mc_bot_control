@@ -436,6 +436,7 @@ type BotView struct {
 	TaskName    string        `json:"taskBlock,omitempty"`
 	Dig         *BotDigView   `json:"dig,omitempty"`
 	Break       *BotDigView   `json:"break,omitempty"`
+	Changes     []BlockChange `json:"changes,omitempty"` // blocks it changed in the last few seconds, for the page to show at once
 	Path        []BlockPos    `json:"path"`
 	Items       []BotItemView `json:"items"`
 	Held        int           `json:"held"`
@@ -471,7 +472,18 @@ type BotDigView struct {
 	Z        int32   `json:"z"`
 	Block    byte    `json:"block"`
 	Progress float64 `json:"progress"`
+	Need     int     `json:"need,omitempty"` // ticks the whole dig takes
 	Ago      int64   `json:"ago,omitempty"`
+}
+
+// BlockChange: a block the bot changed (mined, placed, a door it opened), and when
+type BlockChange struct {
+	X    int32 `json:"x"`
+	Y    int32 `json:"y"`
+	Z    int32 `json:"z"`
+	Id   byte  `json:"id"`
+	Meta byte  `json:"m"`
+	Tick int64 `json:"t"`
 }
 
 type BotEntity struct {
@@ -550,7 +562,12 @@ func (b *Bot) ViewAt(w World, cx, cz float64) BotView {
 		items = pl.Inventory.Items
 		v.X, v.Y, v.Z, v.Dim, v.Yaw, v.HP, v.Held = pl.X, pl.Y, pl.Z, pl.Dimension, pl.Yaw, pl.HP, int(pl.HotbarSlot)
 		if b.dig != nil {
-			v.Dig = &BotDigView{X: b.dig.Pos.X, Y: b.dig.Pos.Y, Z: b.dig.Pos.Z, Block: b.dig.Block, Progress: float64(b.dig.Progress) / float64(max(1, b.dig.Need))}
+			v.Dig = &BotDigView{X: b.dig.Pos.X, Y: b.dig.Pos.Y, Z: b.dig.Pos.Z, Block: b.dig.Block, Progress: float64(b.dig.Progress) / float64(max(1, b.dig.Need)), Need: b.dig.Need}
+		}
+		for _, c := range b.changes {
+			if Bots.tick-c.Tick < 100 {
+				v.Changes = append(v.Changes, c)
+			}
 		}
 		if lb := b.lastBreak; lb != nil && Bots.tick-lb.Tick < 40 {
 			v.Break = &BotDigView{X: lb.Pos.X, Y: lb.Pos.Y, Z: lb.Pos.Z, Block: lb.Block, Ago: Bots.tick - lb.Tick}

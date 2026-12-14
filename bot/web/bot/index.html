@@ -436,7 +436,46 @@ $("logout").onclick = () => signOut(true);
 // ---------------------------------------------------------------- state
 let S = null;                   // the bot's state, as the server last told it
 let A = null, nextA = null;   // the area on screen, and a newer one being drawn in the background
-let areaAt = 0, areaFor = null, lastBreakSeen = -1;
+let areaAt = 0, areaFor = null, lastBreakSeen = -1, stateAt = 0;
+
+// The blocks the bot just changed come with its state: they go into the area on screen at once, without waiting for
+// the next look around (which also brings the light, and what others changed)
+const changesSeen = new Map(), recentChanges = [];
+function applyChanges(list) {
+  const now = performance.now();
+  for (const c of list || []) {
+    const key = `${c.t}:${c.x},${c.y},${c.z}`;
+    if (changesSeen.has(key)) continue;
+    changesSeen.set(key, now); recentChanges.push({ c, at: now });
+    for (const a of [A, nextA]) if (a) applyChange(a, c);
+  }
+  for (const [k, at] of changesSeen) if (now - at > 10000) changesSeen.delete(k);
+  while (recentChanges.length && now - recentChanges[0].at > 3000) recentChanges.shift();
+}
+function applyChange(a, c) {
+  const lx = c.x - a.x0, ly = c.y - a.y0, lz = c.z - a.z0;
+  if (lx < 0 || ly < 0 || lz < 0 || lx >= a.sx || ly >= a.sy || lz >= a.sz) return;
+  const plane = a.sx * a.sz, i = ly * plane + lz * a.sx + lx;
+  if (a.ids[i] === c.id && a.meta[i] === c.m) return;
+  a.ids[i] = c.id; a.meta[i] = c.m;
+  if (!c.id) {   // opened up: about as light as the brightest block next to it, until the next look brings the real light
+    let sky = 0, blk = 0;
+    for (const [dx, dy, dz] of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) {
+      const x = lx + dx, y = ly + dy, z = lz + dz;
+      if (x < 0 || y < 0 || z < 0 || x >= a.sx || y >= a.sy || z >= a.sz) continue;
+      const l = a.light[y * plane + z * a.sx + x];
+      sky = Math.max(sky, (l >> 4) - (dy === 1 && (l >> 4) === 15 ? 0 : 1)); blk = Math.max(blk, (l & 15) - 1);
+    }
+    a.light[i] = Math.max(0, sky) << 4 | Math.max(0, blk);
+  }
+  a.ver = (a.ver || 0) + 1;
+  if (a === (nextA || A)) { terrainDirty = true; urgentRaster = true; }
+}
+// how far the dig has got by now: the server's figure, moved on by the time since (it digs at 20 ticks a second)
+function digProgress() {
+  if (!S || !S.dig) return 0;
+  return S.dig.need ? Math.min(1, S.dig.progress + (performance.now() - stateAt) / (S.dig.need * 50)) : S.dig.progress;
+}
 let view = { k: 0, zoom: 2, cut: "auto", detail: 2, follow: true };
 try { Object.assign(view, JSON.parse(localStorage.getItem("retromc-bot-view") || "{}")); view.follow = true; } catch (e) {}
 const saveView = () => { try { localStorage.setItem("retromc-bot-view", JSON.stringify({ k: view.k, zoom: view.zoom, cut: view.cut === "layer" ? "auto" : view.cut, detail: view.detail, side: !!view.side, top: !!view.top, d3: !!view.d3 })); } catch (e) {} };
@@ -444,7 +483,8 @@ const saveView = () => { try { localStorage.setItem("retromc-bot-view", JSON.str
 async function pollState() {
   try {
     const s = await api(cam ? `state?x=${cam.x.toFixed(1)}&z=${cam.z.toFixed(1)}` : "state");   // what's around the camera
-    S = s;
+    S = s; stateAt = performance.now();
+    applyChanges(S.changes);
     showState();
     const moved = !A || Math.abs(S.y - areaFor[1]) > 8;
     const broke = S.break && S.tick - S.break.ago !== lastBreakSeen;
@@ -478,8 +518,12 @@ function keepAreaAhead(dt) {
   if (far || holes) pollArea();
 }
 
+let areaLater = null;
 async function pollArea() {
-  if (areaBusy || performance.now() - areaAt < 900) return;
+  if (areaBusy || performance.now() - areaAt < 900) {   // too soon: once the last one is in
+    if (!areaLater) areaLater = setTimeout(() => { areaLater = null; pollArea(); }, Math.max(100, 900 - (performance.now() - areaAt)));
+    return;
+  }
   areaBusy = true;
   try {
     const want = areaWant();
@@ -498,6 +542,7 @@ async function pollArea() {
       a.missing = 0;   // columns in chunks the server hasn't loaded yet
       for (let i = 0; i < a.sx * a.sz; i++) if (a.ids[i] === 254) a.missing++;
       delete a.blocks;
+      for (const { c } of recentChanges) applyChange(a, c);   // (it may have been read just before them)
       nextA = a; terrainDirty = true;
     }
   } catch (e) { /* keep the old one */ }
@@ -1750,6 +1795,8 @@ function draw(now) {
   const dt = Math.min(0.1, (now - lastFrame) / 1000);
   glide(dt); lastFrame = now; animT += dt;
   keepAreaAhead(dt);
+  particles = particles.filter(pt => (pt.life -= dt) > 0);   // bits of a broken block, in every view
+  for (const pt of particles) { pt.vy -= 9 * dt; pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.z += pt.vz * dt; }
   if (view.side || view.top || view.d3) {   // the side, top and 3D views draw straight from the area: no isometric drawing needed
     if (nextA) { A = nextA; nextA = null; }
     if (S) { if (view.side) drawSide(dt); else if (view.top) drawTop(dt); else draw3d(dt); }
@@ -1801,7 +1848,7 @@ function draw(now) {
     const sc = toScreen(S.dig.x + 0.5, S.dig.y + 1, S.dig.z + 0.5);
     const k = 2 * ((Math.floor(sc.u) + Math.floor(sc.v)) * (T.SY + 2) + (S.dig.y - A.y0) + 1);
     const CUBE = cubePixels(s), order = CUBE.map((p, i) => [hash(i, 3, 7, 1), p]).sort((a, b) => a[0] - b[0]);
-    const n = Math.round(S.dig.progress * order.length * 0.6);
+    const n = Math.round(digProgress() * order.length * 0.6);
     const bx = Math.round(sc.x) - 2 * s, by = Math.round(sc.y) - s;
     for (let i = 0; i < n; i++) { const [dx, dy] = order[i][1]; plot1(bx + dx, by + dy, [24, 20, 18], k + 1, true); }
   }
@@ -1848,9 +1895,7 @@ function draw(now) {
     fd[q*4] = fd[q*4] * .55 + c[0] * .45; fd[q*4+1] = fd[q*4+1] * .55 + c[1] * .45; fd[q*4+2] = fd[q*4+2] * .55 + c[2] * .45;
   }
   // bits of the broken block flying off
-  particles = particles.filter(pt => (pt.life -= dt) > 0);
   for (const pt of particles) {
-    pt.vy -= 9 * dt; pt.x += pt.vx * dt; pt.y += pt.vy * dt; pt.z += pt.vz * dt;
     const sc = toScreen(pt.x, pt.y, pt.z); plot(sc.x, sc.y, lit(pt.c, lightAt(pt.x, pt.y, pt.z, 0.3)), 0, true);
   }
   // home and where it died
@@ -2290,8 +2335,11 @@ function drawSide(dt) {
   if (S.out) for (const p of S.path || []) if (p[o.d] === D) {
     const H = toCell(o, p[o.h]); sg.fillStyle = "#ffe65a"; sg.fillRect(sx(H) + c / 2 - 2, sy(p.y) - 4, 4, 4);
   }
+  for (const pt of particles) if (Math.abs(pt[o.d] - (D + 0.5)) < 1.5) {   // bits of a broken block
+    sg.fillStyle = css(pt.c); sg.fillRect(sx(toCell(o, pt[o.h] - 0.5)) + c / 2 - 2, sy(pt.y) - 2, 4, 4);
+  }
   if (S.out && S.dig && S.dig[o.d] === D) {
-    const H = toCell(o, S.dig[o.h]), X = sx(H), Yp = sy(S.dig.y + 1), n = Math.round(S.dig.progress * 40), q = c / 8;
+    const H = toCell(o, S.dig[o.h]), X = sx(H), Yp = sy(S.dig.y + 1), n = Math.round(digProgress() * 40), q = c / 8;
     sg.fillStyle = "rgba(20,16,14,0.85)";
     for (let k = 0; k < n; k++) sg.fillRect(X + Math.floor(hash(k, 1, 2, 3) * 8) * q, Yp + Math.floor(hash(k, 4, 5, 6) * 8) * q, Math.ceil(q), Math.ceil(q));
   }
@@ -2614,8 +2662,12 @@ function drawTop(dt) {
   }
   // the path, and the block being dug
   if (S.out) for (const p of S.path || []) { const [X, Y, W, H] = cellRect(p.x, p.z); sg.fillStyle = "#ffe65a"; sg.fillRect(X + W / 2 - 2, Y + H / 2 - 2, 4, 4); }
+  for (const pt of particles) {   // bits of a broken block
+    const [u, v] = topMap(pt.x, pt.z), [X, Y] = sxy(u, v);
+    sg.fillStyle = css(pt.c); sg.fillRect(X - 2, Y - 2, 4, 4);
+  }
   if (S.out && S.dig) {
-    const [X, Y, W] = cellRect(S.dig.x, S.dig.z), n = Math.round(S.dig.progress * 40), q = W / 8;
+    const [X, Y, W] = cellRect(S.dig.x, S.dig.z), n = Math.round(digProgress() * 40), q = W / 8;
     sg.fillStyle = "rgba(20,16,14,0.85)";
     for (let k = 0; k < n; k++) sg.fillRect(X + Math.floor(hash(k, 1, 2, 3) * 8) * q, Y + Math.floor(hash(k, 4, 5, 6) * 8) * q, Math.ceil(q), Math.ceil(q));
   }
@@ -2746,7 +2798,7 @@ function start() {
   const loop = async () => {
     if (gen !== pollGen) return;
     await pollState();
-    const moving = S && S.out && (S.anim === "walk" || S.anim === "fall" || S.anim === "fight");
+    const moving = S && S.out && (S.anim === "walk" || S.anim === "fall" || S.anim === "fight" || S.anim === "mine" || !!(S.task && S.task.kind));
     setTimeout(loop, moving ? 250 : 1000);
   };
   loop();

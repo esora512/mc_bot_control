@@ -692,6 +692,7 @@ func (b *Bot) openDoor(w World, p BlockPos) {
 	b.lookAt(float64(p.X)+0.5, float64(p.Y)+1, float64(p.Z)+0.5)
 	w.Swing(b.pl)
 	w.UseDoor(b.pl, p.X, p.Y, p.Z)
+	b.noteChange(w, p.add(0, -1, 0), p, p.add(0, 1, 0))
 	b.doorOpened = &p
 }
 
@@ -708,6 +709,7 @@ func (b *Bot) closeDoorBehind(w World) {
 	b.doorOpened = nil
 	if blockAt(w, *d, b.pl.Dimension).TypeId == 64 && doorOpen(w, *d, b.pl.Dimension) && abs32(f.X-d.X)+abs32(f.Z-d.Z) <= 3 {
 		w.UseDoor(b.pl, d.X, d.Y, d.Z)
+		b.noteChange(w, d.add(0, -1, 0), *d, d.add(0, 1, 0))
 	}
 }
 

@@ -573,15 +573,17 @@ const DEFAULT_SKIN = ["#3b2a1a", "#3b2a1a", "#3b2a1a", "#b98a6a", "#a87a5a", "#b
   "#a87a5a", "#2aa5a5", "#a87a5a", "#3a3a9a", "#3a3a9a", "#3a3a9a", "#3a3a9a", "", "#3a3a9a"];
 const facing3 = new Map();   // which way each one last walked (bots say which way they face; others don't)
 function hexRGB(h) { return [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255]; }
-function figure(out, p, f, skin, hat, light) {
+function figure(out, p, f, skin, hat, light, swing) {
   const R = [f[1], -f[0]];   // the figure's left-to-right as you face it is its own right-to-left
   for (let r = 0; r < 6; r++) for (let c = 0; c < 3; c++) {
     const hex = hat && r === 0 ? "#f2c94c" : skin[r * 3 + c];
     if (!hex) continue;
     const col = hexRGB(hex), lx = (1 - c) * 0.2, y1 = 1.8 - r * 0.3, y0 = y1 - 0.3;
     const d = r < 2 ? 0.25 : r < 4 && c === 1 ? 0.15 : 0.125;   // head, body, arms and legs
+    // its right arm (rows 2 and 3, on its right) swings forward and up while it digs or fights
+    const fw = swing && c === 0 && (r === 2 || r === 3) ? swing * (r === 3 ? 0.35 : 0.15) : 0, up = fw * (r === 3 ? 0.6 : 0.3);
     FACES.forEach(([dx, dy, dz, shade, , corners]) => {
-      const k = (dy ? (dy > 0 ? 1 : 0.55) : dx ? 0.72 : 0.88) * light, q = corners(lx - 0.1, y0, -d, lx + 0.1, y1, d);
+      const k = (dy ? (dy > 0 ? 1 : 0.55) : dx ? 0.72 : 0.88) * light, q = corners(lx - 0.1, y0 + up, -d + fw, lx + 0.1, y1 + up, d + fw);
       for (const i of [0, 1, 2, 0, 2, 3]) {
         const x = q[i * 3], y = q[i * 3 + 1], z = q[i * 3 + 2];
         out.push(p.x + x * R[0] + z * f[0], p.y + y, p.z + x * R[1] + z * f[1], col[0] * k, col[1] * k, col[2] * k);
@@ -697,10 +699,10 @@ function draw3d(dt) {
   const { f } = camBasis();
   cam = { x: cam3.x + f[0] * 12, y: cam3.y, z: cam3.z + f[2] * 12 };
 
-  if (V3.area !== A) {   // the area changed: build its mesh again
+  if (V3.area !== A || V3.areaVer !== A.ver) {   // the area changed (or a block in it did): build its mesh again
     const { solid, wet } = meshArea(A);
     V3.solid = solid.upload(gl, V3.solid); V3.wet = wet.upload(gl, V3.wet);
-    V3.area = A; V3.areaOff = [A.x0, A.y0, A.z0];
+    V3.area = A; V3.areaVer = A.ver; V3.areaOff = [A.x0, A.y0, A.z0];
   }
   if (V3.plan !== plan || V3.planSize !== plan.size || terrainDirty) {
     const { ghosts, red } = meshPlan();
@@ -733,7 +735,8 @@ function draw3d(dt) {
   const mobEdges = [];   // a dark outline, so a green one stands out on grass
   if (S.out) {
     const me = shown.get("me") || S;
-    figure(figs, me, faceOf("me", me, S.yaw), S.skin && S.skin.length >= 18 ? S.skin : DEFAULT_SKIN, true, lightNow);
+    const swing = S.anim === "mine" || S.anim === "fight" ? (Math.sin(animT * 16) + 1) / 2 : 0;   // (as fast as the map's)
+    figure(figs, me, faceOf("me", me, S.yaw), S.skin && S.skin.length >= 18 ? S.skin : DEFAULT_SKIN, true, lightNow, swing);
   }
   for (const e of S.entities || []) {
     const p = shown.get(e.id) || e;
@@ -752,6 +755,14 @@ function draw3d(dt) {
   const redTris = [], redLines = [];
   for (const b of V3.red) { redTris.push(...boxTris(b.x - 0.01, b.y - 0.01, b.z - 0.01, b.x + 1.01, b.y + 1.01, b.z + 1.01)); redLines.push(...boxLines(b.x - 0.01, b.y - 0.01, b.z - 0.01, b.x + 1.01, b.y + 1.01, b.z + 1.01)); }
   drawFlat(redTris, gl.TRIANGLES, [1, 0.15, 0.1, 0.3], mvp, zero);
+  // the block being dug darkens as the cracks spread, and the bits of a broken one fly off
+  if (S.out && S.dig) {
+    const p = digProgress(), d = S.dig;
+    drawFlat(boxTris(d.x - 0.005, d.y - 0.005, d.z - 0.005, d.x + 1.005, d.y + 1.005, d.z + 1.005), gl.TRIANGLES, [0.08, 0.06, 0.05, 0.1 + 0.55 * p], mvp, zero);
+  }
+  const bits = [];
+  for (const pt of particles) bits.push(...boxTris(pt.x - 0.06, pt.y - 0.06, pt.z - 0.06, pt.x + 0.06, pt.y + 0.06, pt.z + 0.06));
+  if (bits.length) drawFlat(bits, gl.TRIANGLES, [...particles[0].c.map(v => v / 255), 1], mvp, zero);
   // the area it's mining: the box, and the blocks in it still to go, orange
   const job = S.out && S.area;
   const jobTris = [];

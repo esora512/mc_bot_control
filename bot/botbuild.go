@@ -133,6 +133,7 @@ func (b *Bot) placeBlock(w World, t BlockPos, id int16, meta uint16) bool {
 	b.lookAt(float64(t.X)+0.5, float64(t.Y)+0.5, float64(t.Z)+0.5)
 	w.Swing(pl)
 	w.Place(pl, against.X, against.Y, against.Z, face)
+	b.noteChange(w, t)
 	return sameBlock(blockAt(w, t, dim).TypeId, byte(id))
 }
 
@@ -577,6 +578,7 @@ func (b *Bot) removeAt(w World, t BlockPos) bool {
 		b.lookAt(float64(t.X)+0.5, float64(t.Y)+0.5, float64(t.Z)+0.5)
 		w.StartDig(b.pl, t.X, t.Y, t.Z)
 		w.Dig(b.pl, t.X, t.Y, t.Z)
+		b.noteChange(w, t)
 		delete(b.builtSet(), t)
 		return true
 	}
@@ -776,6 +778,7 @@ func (b *Bot) doDoor(w World) {
 	b.lookAt(float64(t.X)+0.5, float64(t.Y)+0.5, float64(t.Z)+0.5)
 	w.Swing(b.pl)
 	w.UseDoor(b.pl, t.X, t.Y, t.Z)
+	b.noteChange(w, t.add(0, -1, 0), t, t.add(0, 1, 0))
 	if doorOpen(w, t, dim) {
 		b.event("Opened the door")
 	} else {

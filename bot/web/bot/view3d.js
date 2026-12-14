@@ -573,12 +573,12 @@ const DEFAULT_SKIN = ["#3b2a1a", "#3b2a1a", "#3b2a1a", "#b98a6a", "#a87a5a", "#b
   "#a87a5a", "#2aa5a5", "#a87a5a", "#3a3a9a", "#3a3a9a", "#3a3a9a", "#3a3a9a", "", "#3a3a9a"];
 const facing3 = new Map();   // which way each one last walked (bots say which way they face; others don't)
 function hexRGB(h) { return [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255]; }
-function figure(out, p, f, skin, hat, light, swing) {
+function figure(out, p, f, skin, hat, light, swing, hurt) {
   const R = [f[1], -f[0]];   // the figure's left-to-right as you face it is its own right-to-left
   for (let r = 0; r < 6; r++) for (let c = 0; c < 3; c++) {
     const hex = hat && r === 0 ? "#f2c94c" : skin[r * 3 + c];
     if (!hex) continue;
-    const col = hexRGB(hex), lx = (1 - c) * 0.2, y1 = 1.8 - r * 0.3, y0 = y1 - 0.3;
+    const col = redden(hexRGB(hex).map(v => v * 255), hurt || 0).map(v => v / 255), lx = (1 - c) * 0.2, y1 = 1.8 - r * 0.3, y0 = y1 - 0.3;
     const d = r < 2 ? 0.25 : r < 4 && c === 1 ? 0.15 : 0.125;   // head, body, arms and legs
     // its right arm (rows 2 and 3, on its right) swings forward and up while it digs or fights
     const fw = swing && c === 0 && (r === 2 || r === 3) ? swing * (r === 3 ? 0.35 : 0.15) : 0, up = fw * (r === 3 ? 0.6 : 0.3);
@@ -617,6 +617,8 @@ function drawCol(data, mvp, off) {
 // start one), for as long as the page is open
 const HOSTILE3 = new Set(["creeper", "skeleton", "spider", "zombie", "slime", "ghast", "giant", "mob"]);
 const attacked3 = new Set();
+// a hit flash on a plain mob box (most are red already): it lights up, towards a pale red
+const hurtColour = (c, k) => k ? [c[0] + (1 - c[0]) * k, c[1] + (0.6 - c[1]) * k, c[2] + (0.6 - c[2]) * k, c[3]] : c;
 function mobColour(e) {
   if (HOSTILE3.has((e.name || "").toLowerCase())) return [0.78, 0.22, 0.18, 1];
   return attacked3.has(e.id) ? [0.92, 0.78, 0.15, 1] : [0.3, 0.72, 0.36, 1];
@@ -736,13 +738,13 @@ function draw3d(dt) {
   if (S.out) {
     const me = shown.get("me") || S;
     const swing = S.anim === "mine" || S.anim === "fight" ? (Math.sin(animT * 16) + 1) / 2 : 0;   // (as fast as the map's)
-    figure(figs, me, faceOf("me", me, S.yaw), S.skin && S.skin.length >= 18 ? S.skin : DEFAULT_SKIN, true, lightNow, swing);
+    figure(figs, me, faceOf("me", me, S.yaw), S.skin && S.skin.length >= 18 ? S.skin : DEFAULT_SKIN, true, lightNow, swing, hurtK("me"));
   }
   for (const e of S.entities || []) {
     const p = shown.get(e.id) || e;
     if (e.kind === "item") drawFlat(boxTris(p.x - 0.12, p.y, p.z - 0.12, p.x + 0.12, p.y + 0.24, p.z + 0.12), gl.TRIANGLES, [0.95, 0.8, 0.3, 1], mvp, zero);
-    else if (e.kind === "mob") { if (!buildMode) drawFlat(boxTris(p.x - 0.35, p.y, p.z - 0.35, p.x + 0.35, p.y + 1.6, p.z + 0.35), gl.TRIANGLES, mobColour(e), mvp, zero); mobEdges.push(...boxLines(p.x - 0.35, p.y, p.z - 0.35, p.x + 0.35, p.y + 1.6, p.z + 0.35)); }
-    else figure(figs, p, faceOf(e.id, p), e.skin && e.skin.length >= 18 ? e.skin : DEFAULT_SKIN, e.kind === "bot", lightNow);
+    else if (e.kind === "mob") { if (!buildMode) drawFlat(boxTris(p.x - 0.35, p.y, p.z - 0.35, p.x + 0.35, p.y + 1.6, p.z + 0.35), gl.TRIANGLES, hurtColour(mobColour(e), hurtK(e.id)), mvp, zero); mobEdges.push(...boxLines(p.x - 0.35, p.y, p.z - 0.35, p.x + 0.35, p.y + 1.6, p.z + 0.35)); }
+    else figure(figs, p, faceOf(e.id, p), e.skin && e.skin.length >= 18 ? e.skin : DEFAULT_SKIN, e.kind === "bot", lightNow, 0, hurtK(e.id));
   }
   drawCol(figs, mvp, zero);
   drawFlat(mobEdges, gl.LINES, [0.08, 0.08, 0.08, 1], mvp, zero);

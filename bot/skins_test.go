@@ -36,8 +36,11 @@ func TestSkinSprite(t *testing.T) {
 		"#c89678", "#00a0a0", "#c89678", "#c89678", "#00a0a0", "#c89678",
 		"#2828a0", "#2828a0", "#2828a0", "#2828a0", "", "#2828a0",
 		"#c89678"} // and the hand
-	if len(got) != len(want) {
-		t.Fatalf("got %d pixels, want %d", len(got), len(want))
+	if len(got) != len(want)+64 {
+		t.Fatalf("got %d pixels, want %d", len(got), len(want)+64)
+	}
+	if got[19] != "#643200" || got[19+63] != "#c89678" { // the face: hair on top, skin below
+		t.Errorf("face: got %q .. %q", got[19], got[19+63])
 	}
 	for i := range want {
 		if got[i] != want[i] {

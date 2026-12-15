@@ -591,12 +591,81 @@ function figure(out, p, f, skin, hat, light, swing, hurt) {
     });
   }
 }
+// ---- mobs: simple block models, recognisable by shape and colour; boxes in sixteenths of a block, x across,
+// y up and z forward (the front at +z), each [x0, y0, z0, x1, y1, z1, colour, leg] (leg 1 or 2: swings when walking)
+const MOBS3 = (() => {
+  const eyes = (y, z, k, w = 2, gap = 1) => [[-gap - w, y, z, -gap, y + 2, z + 0.3, k], [gap, y, z, gap + w, y + 2, z + 0.3, k]];
+  const legs4 = (x, h, z0, z1, k) => [[-x, 0, z0, -x + 4, h, z0 + 4, k, 1], [x - 4, 0, z0, x, h, z0 + 4, k, 2],
+    [-x, 0, z1 - 4, -x + 4, h, z1, k, 2], [x - 4, 0, z1 - 4, x, h, z1, k, 1]];
+  const zombieLike = (c, armsOut) => [[-4, 0, -2, 0, 12, 2, "p", 1], [0, 0, -2, 4, 12, 2, "p", 2], [-4, 12, -2, 4, 24, 2, "c"],
+    ...(armsOut ? [[-8, 20, -2, -4, 24, 10, "s"], [4, 20, -2, 8, 24, 10, "s"]] : [[-8, 12, -2, -4, 24, 2, "s", 2], [4, 12, -2, 8, 24, 2, "s", 1]]),
+    [-4, 24, -4, 4, 32, 4, "s"], ...eyes(27, 4, "k"), ...c];
+  const tentacles = (n, r, y, len, k) => { const out = []; for (let i = 0; i < n; i++) { const a = i / n * Math.PI * 2, x = Math.round(Math.cos(a) * r), z = Math.round(Math.sin(a) * r); out.push([x - 1, y - len, z - 1, x + 1, y, z + 1, k]); } return out; };
+  const m = {
+    zombie: { c: { s: [76, 138, 60], c: [42, 140, 150], p: [58, 58, 140], k: [24, 44, 24], h: [52, 96, 42] }, b: zombieLike([[-4, 31, -4, 4, 32.3, 4, "h"]], true) },
+    "zombie pigman": { c: { s: [228, 150, 146], c: [228, 150, 146], p: [120, 92, 52], k: [40, 30, 30], g: [112, 150, 88], y: [240, 206, 64] },
+      b: zombieLike([[4, 25, -3, 4.3, 30, 2, "g"], [-4.3, 14, -1, -4, 20, 1.5, "g"], [7, 12, 0, 8, 13, 12, "y"]], false) },
+    skeleton: { c: { w: [206, 206, 206], d: [58, 58, 58], b: [120, 84, 44] }, b: [
+      [-3, 0, -1, -1, 12, 1, "w", 1], [1, 0, -1, 3, 12, 1, "w", 2], [-4, 12, -1, 4, 14, 1, "w"], [-1, 14, -1, 1, 17, 1, "w"], [-4, 17, -2, 4, 24, 2, "w"],
+      [-3, 18, 2, 3, 18.8, 2.3, "d"], [-3, 20, 2, 3, 20.8, 2.3, "d"], [-6, 22, -1, -4, 24, 10, "w"], [4, 22, -1, 6, 24, 10, "w"], [4, 16, 10, 6, 30, 11, "b"],
+      [-4, 24, -4, 4, 32, 4, "w"], ...eyes(27, 4, "d"), [-3, 25, 4, 3, 25.7, 4.3, "d"]] },
+    creeper: { c: { g: [77, 186, 60], l: [128, 214, 108], k: [20, 30, 20] }, b: [...legs4(4, 6, -6, 6, "g"), [-4, 6, -2, 4, 18, 2, "g"], [-4, 18, -4, 4, 26, 4, "g"],
+      ...eyes(22, 4, "k"), [-1, 19, 4, 1, 22, 4.3, "k"], [-2, 18.5, 4, -1, 21, 4.3, "k"], [1, 18.5, 4, 2, 21, 4.3, "k"],
+      [-4.3, 9, 0, -4, 11, 1.5, "l"], [4, 13, -1.5, 4.3, 15, 0, "l"], [-2, 8, 2, 0, 10, 2.3, "l"], [1, 14, 2, 3, 16, 2.3, "l"], [-3, 26, -2, -1, 26.3, 0, "l"]] },
+    spider: { c: { k: [46, 40, 34], d: [74, 64, 52], r: [230, 30, 30] }, glow: "r", b: (() => {
+      const b = [[-5, 2, -14, 5, 10, -2, "k"], [-3, 3, -2, 3, 9, 4, "d"], [-4, 2, 4, 4, 10, 12, "k"], ...eyes(6, 12, "r"), [-2, 8.5, 12, -1, 9.5, 12.3, "r"], [1, 8.5, 12, 2, 9.5, 12.3, "r"]];
+      for (const sx of [-1, 1]) for (const [i, z] of [-3, -1, 1, 3].entries()) {
+        const x0 = sx * 3, x1 = sx * 13, leg = (i + (sx > 0)) % 2 + 1;
+        b.push([Math.min(x0, x1), 6, z - 0.75, Math.max(x0, x1), 7.5, z + 0.75, "k"], [Math.min(x1, x1 + sx * 1.5), 0, z - 0.75, Math.max(x1, x1 + sx * 1.5), 7.5, z + 0.75, "k", leg]);
+      }
+      return b; })() },
+    pig: { c: { p: [240, 162, 160], n: [214, 122, 120], k: [36, 24, 24], w: [250, 250, 250] }, b: [...legs4(5, 6, -7, 7, "p"), [-5, 6, -8, 5, 14, 8, "p"], [-4, 8, 8, 4, 16, 16, "p"],
+      [-2, 9, 16, 2, 12, 17, "n"], [-1.5, 10, 17, -0.5, 11, 17.3, "k"], [0.5, 10, 17, 1.5, 11, 17.3, "k"],
+      [-4, 13, 16, -3, 14, 16.3, "w"], [-3, 13, 16, -2, 14, 16.3, "k"], [2, 13, 16, 3, 14, 16.3, "k"], [3, 13, 16, 4, 14, 16.3, "w"]] },
+    sheep: { c: { w: [234, 234, 234], f: [214, 192, 170], k: [30, 30, 30] }, b: [...legs4(5, 7, -7, 7, "f"), [-5, 6, -8, 5, 16, 8, "w"], [-3, 11, 7, 3, 17, 14, "f"],
+      [-3.5, 15, 7, 3.5, 18.5, 12, "w"], ...eyes(14, 14, "k", 1.5, 1)] },
+    cow: { c: { b: [74, 54, 38], w: [232, 230, 224], n: [204, 184, 164], h: [222, 220, 200], k: [24, 20, 18] }, b: [...legs4(6, 12, -8, 8, "b"), [-6, 12, -9, 6, 22, 9, "b"],
+      [6, 14, -5, 6.3, 19, 0, "w"], [-6.3, 15, 2, -6, 20, 6, "w"], [-3, 22, -6, 2, 22.3, -1, "w"], [-6.3, 13, -7, -6, 16, -4, "w"],
+      [-4, 16, 9, 4, 24, 15, "b"], [-3, 16, 15, 3, 19, 16, "n"], [-6, 22, 11, -4, 25, 12, "h"], [4, 22, 11, 6, 25, 12, "h"], ...eyes(20, 15, "k", 1.5, 2)] },
+    chicken: { c: { w: [242, 242, 242], y: [240, 180, 40], r: [220, 40, 40], o: [230, 150, 40], k: [24, 24, 24] }, b: [
+      [-2, 0, 0, -1, 5, 1, "o", 1], [1, 0, 0, 2, 5, 1, "o", 2], [-3, 5, -4, 3, 11, 4, "w"], [-4, 6, -3, -3, 10, 3, "w"], [3, 6, -3, 4, 10, 3, "w"],
+      [-2, 9, 2, 2, 15, 5, "w"], [-2, 11, 5, 2, 13, 7, "y"], [-1, 9, 5, 1, 11, 6, "r"], ...eyes(13, 5, "k", 1, 1)] },
+    wolf: { c: { g: [214, 212, 206], d: [150, 144, 138], k: [30, 28, 26] }, b: [
+      [-3, 0, -6, -1, 8, -4, "g", 1], [1, 0, -6, 3, 8, -4, "g", 2], [-3, 0, 3, -1, 8, 5, "g", 2], [1, 0, 3, 3, 8, 5, "g", 1],
+      [-3, 8, -6, 3, 14, 2, "g"], [-4, 8, 1, 4, 15, 6, "g"], [-3, 10, 6, 3, 16, 10, "g"], [-1.5, 10, 10, 1.5, 13, 13, "d"], [-1, 12, 13, 1, 13, 13.3, "k"],
+      [-3, 16, 7, -1, 18, 8, "g"], [1, 16, 7, 3, 18, 8, "g"], [-1, 10, -10, 1, 12, -6, "g"], ...eyes(14, 10, "k", 1.5, 1)] },
+    slime: { c: { g: [108, 196, 90], d: [52, 128, 44] }, b: [[-6, 0, -6, 6, 12, 6, "g"], ...eyes(6, 6, "d"), [0.5, 3, 6, 1.5, 4, 6.3, "d"]] },
+    squid: { c: { b: [42, 62, 112], d: [30, 42, 82], w: [236, 236, 236], k: [16, 16, 24] }, b: [[-6, 8, -6, 6, 24, 6, "b"], ...tentacles(8, 5, 8, 8, "d"),
+      [-5, 14, 6, -3, 17, 6.3, "w"], [3, 14, 6, 5, 17, 6.3, "w"], [-4, 14, 6.3, -3, 16, 6.6, "k"], [3, 14, 6.3, 4, 16, 6.6, "k"]] },
+    ghast: { c: { w: [242, 242, 242], g: [190, 190, 190], k: [40, 40, 40] }, b: [[-24, 24, -24, 24, 72, 24, "w"], ...tentacles(9, 16, 24, 18, "g"),
+      [-16, 52, 24, -8, 56, 24.3, "k"], [8, 52, 24, 16, 56, 24.3, "k"], [-8, 38, 24, 8, 42, 24.3, "k"]] },
+    mob: { c: { m: [150, 80, 200] }, b: [[-5, 0, -5, 5, 24, 5, "m"]] },
+  };
+  m.giant = { c: m.zombie.c, scale: 6, b: m.zombie.b };
+  return m;
+})();
+function mobModel(out, p, f, name, light, hurt, walk) {
+  const M = MOBS3[name] || MOBS3.mob, R = [f[1], -f[0]], sc = (M.scale || 1) / 16;
+  for (const [x0, y0, z0, x1, y1, z1, key, leg] of M.b) {
+    const base = M.c[key], glow = key === M.glow, col = redden(base, hurt || 0).map(v => v / 255);
+    const sway = leg ? (leg === 1 ? walk : -walk) * 3 * sc : 0;
+    for (const [dx, dy, , , , corners] of FACES) {
+      const k = glow ? 1 : (dy ? (dy > 0 ? 1 : 0.55) : dx ? 0.72 : 0.88) * light, q = corners(x0 * sc, y0 * sc, z0 * sc, x1 * sc, y1 * sc, z1 * sc);
+      for (const i of [0, 1, 2, 0, 2, 3]) {
+        const x = q[i * 3], y = q[i * 3 + 1], z = q[i * 3 + 2] + (sway && y === y0 * sc ? sway : 0);   // a leg swings at its foot
+        out.push(p.x + x * R[0] + z * f[0], p.y + y, p.z + x * R[1] + z * f[1], col[0] * k, col[1] * k, col[2] * k);
+      }
+    }
+  }
+}
+// how far its legs swing now: back and forth while it walks, still when it stands
+const walkOf = id => { const o = facing3.get(id); return o && performance.now() - (o.moved || 0) < 300 ? Math.sin(performance.now() / 90) : 0; };
 function faceOf(id, p, yaw) {
   if (yaw !== undefined) return [-Math.sin(yaw * Math.PI / 180), Math.cos(yaw * Math.PI / 180)];
   const o = facing3.get(id);
   if (!o) { facing3.set(id, { x: p.x, z: p.z, f: [0, 1] }); return [0, 1]; }
   const dx = p.x - o.x, dz = p.z - o.z, l = Math.hypot(dx, dz);
-  if (l > 0.05) { o.f = [dx / l, dz / l]; o.x = p.x; o.z = p.z; }
+  if (l > 0.05) { o.f = [dx / l, dz / l]; o.x = p.x; o.z = p.z; o.moved = performance.now(); }
   return o.f;
 }
 function drawCol(data, mvp, off) {
@@ -611,17 +680,6 @@ function drawCol(data, mvp, off) {
   gl.enableVertexAttribArray(P.aL); gl.vertexAttribPointer(P.aL, 3, gl.FLOAT, false, 24, 12);
   gl.drawArrays(gl.TRIANGLES, 0, data.length / 6);
   gl.disableVertexAttribArray(P.aL);
-}
-
-// mobColour: hostile ones red; the others green, and yellow once they've been in a fight (attacked: they don't
-// start one), for as long as the page is open
-const HOSTILE3 = new Set(["creeper", "skeleton", "spider", "zombie", "slime", "ghast", "giant", "mob"]);
-const attacked3 = new Set();
-// a hit flash on a plain mob box (most are red already): it lights up, towards a pale red
-const hurtColour = (c, k) => k ? [c[0] + (1 - c[0]) * k, c[1] + (0.6 - c[1]) * k, c[2] + (0.6 - c[2]) * k, c[3]] : c;
-function mobColour(e) {
-  if (HOSTILE3.has((e.name || "").toLowerCase())) return [0.78, 0.22, 0.18, 1];
-  return attacked3.has(e.id) ? [0.92, 0.78, 0.15, 1] : [0.3, 0.72, 0.36, 1];
 }
 
 // ---- drawing
@@ -732,9 +790,7 @@ function draw3d(dt) {
   // the bot and the others in their skins' colours; mobs are red boxes, and out of sight while you build
   // (a fight is turn by turn, so it waits for you to look)
   const figs = [], lightNow = 1 - 0.6 * L.dark;
-  for (const en of (S.combat && S.combat.enemies) || []) attacked3.add(en.id);
-  if (S.task && S.task.kind === "fight" && S.task.slot) attacked3.add(S.task.slot);
-  const mobEdges = [];   // a dark outline, so a green one stands out on grass
+  const mobEdges = [];
   if (S.out) {
     const me = shown.get("me") || S;
     const swing = S.anim === "mine" || S.anim === "fight" ? (Math.sin(animT * 16) + 1) / 2 : 0;   // (as fast as the map's)
@@ -743,7 +799,10 @@ function draw3d(dt) {
   for (const e of S.entities || []) {
     const p = shown.get(e.id) || e;
     if (e.kind === "item") drawFlat(boxTris(p.x - 0.12, p.y, p.z - 0.12, p.x + 0.12, p.y + 0.24, p.z + 0.12), gl.TRIANGLES, [0.95, 0.8, 0.3, 1], mvp, zero);
-    else if (e.kind === "mob") { if (!buildMode) drawFlat(boxTris(p.x - 0.35, p.y, p.z - 0.35, p.x + 0.35, p.y + 1.6, p.z + 0.35), gl.TRIANGLES, hurtColour(mobColour(e), hurtK(e.id)), mvp, zero); mobEdges.push(...boxLines(p.x - 0.35, p.y, p.z - 0.35, p.x + 0.35, p.y + 1.6, p.z + 0.35)); }
+    else if (e.kind === "mob") {   // (while building only an outline, so it doesn't hide the blocks)
+      if (buildMode) mobEdges.push(...boxLines(p.x - 0.35, p.y, p.z - 0.35, p.x + 0.35, p.y + 1.6, p.z + 0.35));
+      else { const f = faceOf(e.id, p); mobModel(figs, p, f, e.name, lightNow, hurtK(e.id), walkOf(e.id)); }
+    }
     else figure(figs, p, faceOf(e.id, p), e.skin && e.skin.length >= 18 ? e.skin : DEFAULT_SKIN, e.kind === "bot", lightNow, 0, hurtK(e.id));
   }
   drawCol(figs, mvp, zero);
